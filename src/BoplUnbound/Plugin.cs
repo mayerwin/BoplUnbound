@@ -31,7 +31,7 @@ namespace BoplUnbound
     {
         public const string Guid = "com.boplunbound";
         public const string Name = "Bopl Unbound";
-        public const string Version = "0.1.0";
+        public const string Version = "0.2.0";
 
         // Steam config value ids (from steamnetworkingtypes.h). Facepunch's bundled
         // NetConfig enum doesn't include these, so we use the raw ids via reflection.
@@ -63,6 +63,8 @@ namespace BoplUnbound
         private ConfigEntry<bool> _devLayoutPreview;
         private ConfigEntry<bool> _devAutoDumpCharSelect;
         private ConfigEntry<int> _devAutoDumpSlots;
+        private ConfigEntry<bool> _devAutoOnline;
+        private ConfigEntry<bool> _experimentalNetworked;
 
         private static bool _configApplied;
         private float _statusTimer;
@@ -146,11 +148,22 @@ namespace BoplUnbound
                 + "character-select and log the computed 4-8 slot layout, then stop. Diagnostics for when no screen is visible.");
             _devAutoDumpSlots = Config.Bind("Multiplayer", "DevAutoDumpSlots", 8,
                 "Developer/headless: how many slots the auto-dump should display (to preview a specific count).");
+            _devAutoOnline = Config.Bind("Multiplayer", "DevAutoOnline", false,
+                "Developer/headless: a few seconds after the main menu loads, open the ONLINE character-select "
+                + "(ChSelect_online) as a solo host and lay out the target-wide networked row, so the online lobby "
+                + "layout can be previewed without a second player. Implies the online layout is active.");
+            _experimentalNetworked = Config.Bind("Multiplayer", "ExperimentalNetworked8", false,
+                "EXPERIMENTAL. Enable the 6-8 player ONLINE mode: online lobby layout, the extended start "
+                + "protocol (players 5-8), and the raised Steam lobby cap. OFF by default. Requires EVERY player "
+                + "in the lobby to run this mod with this ON, and needs real multi-machine testing - it changes "
+                + "the netcode wire format. With it off, online play and the netcode are unchanged from vanilla.");
             PlayerExpansion.TargetPlayers = _targetPlayers.Value;
             PlayerExpansion.SpacingCutPercent = _lobbySpacingCutPercent.Value;
             PlayerExpansion.DevPreviewEnabled = _devLayoutPreview.Value;
             PlayerExpansion.DevAutoDump = _devAutoDumpCharSelect.Value;
             PlayerExpansion.DevAutoDumpSlots = _devAutoDumpSlots.Value;
+            PlayerExpansion.DevAutoOnline = _devAutoOnline.Value;
+            PlayerExpansion.ExperimentalNetworked = _experimentalNetworked.Value || _devAutoOnline.Value;
 
             var harmony = new Harmony(Guid);
 
@@ -179,6 +192,18 @@ namespace BoplUnbound
             PlayerExpansion.ApplyCaps();
             LobbyLayoutMath.SelfTest();
             TryPatch(harmony, typeof(LocalCharSelect_Start_Patch), enabled: true);
+
+            // ONLINE lobby layout + team-loop raises + colour/team audit. The layout/clone work is
+            // itself gated behind ExperimentalNetworked at runtime; the team transpilers are harmless
+            // for <= 4 players (the loops just never reach the higher teams).
+            TryPatch(harmony, typeof(OnlineCharSelect_Start_Patch),   enabled: true);
+            TryPatch(harmony, typeof(OnlineCharSelect_Update_Patch),  enabled: true);
+            TryPatch(harmony, typeof(OnlineTeamLoop_Handler_Patch),   _experimentalNetworked.Value);
+            TryPatch(harmony, typeof(OnlineTeamLoop_Csbox_Patch),     _experimentalNetworked.Value);
+
+            // EXPERIMENTAL netcode: the p5..p8 start-protocol extension + raised Steam lobby cap.
+            // Every patch is gated on the flag so the default online path stays vanilla.
+            NetcodeExpansion.Install(harmony, _experimentalNetworked.Value);
 
             Log.LogInfo($"{Name} v{Version} loaded. Will patch Steam P2P transport after Steam init.");
         }

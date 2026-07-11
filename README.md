@@ -113,13 +113,22 @@ copied `steamwebrtc64.dll` behind is harmless - it just lets Steam do direct con
 
 ## Configuration
 
-After the first launch, settings are at `BepInEx\config\com.boplfix.cfg`:
+After the first launch, settings are at `BepInEx\config\com.boplunbound.cfg`:
 
 ```ini
 [Netcode]
 EnableDirectP2P = true        # the LAN fix (copy ICE engine + enable ICE)
 PreferDirectOverRelay = true  # bias toward the fast direct route
 StunServerList = stun.l.google.com:19302,stun1.l.google.com:19302  # activates ICE candidate gathering
+
+[Multiplayer]
+TargetPlayers = 8             # max players the lobby lays out (clamped 4-8)
+LobbySpacingCutPercent = 20   # on the 5th+ slot, tighten spacing this % first, then scale to fit
+ExperimentalNetworked8 = false  # EXPERIMENTAL 6-8 player ONLINE mode (extended wire protocol + lobby
+                                #   cap). OFF by default. Needs EVERY player to run this mod with it on,
+                                #   and multi-machine testing. With it off, online play is vanilla.
+# Dev/preview: DevLayoutPreview (F6/F5/F7 in local Play), DevAutoDumpCharSelect + DevAutoDumpSlots,
+# DevAutoOnline (headless online-lobby preview). All false by default.
 
 [QualityOfLife]
 SaveKeybindings = true        # remember keyboard/mouse binds

@@ -31,6 +31,13 @@ namespace BoplUnbound
         internal static bool DevPreviewEnabled = false; // F5/F6 to cycle visible slot count; F7 dumps geometry
         internal static bool DevAutoDump = false;   // headless: after boot, load CharacterSelect + dump + lay out
         internal static int DevAutoDumpSlots = 8;   // how many slots the headless dump should display
+        internal static bool DevAutoOnline = false; // headless: after boot, open ChSelect_online (solo-host) + lay out
+
+        // Master switch for the EXPERIMENTAL networked 6-8 mode: online lobby layout + the p5..p8 wire
+        // protocol extension + the raised Steam lobby cap. Default OFF, so with it off the online lobby
+        // and netcode are byte-for-byte vanilla. Needs EVERY player to run this mod with it on, and
+        // real multi-machine testing. Gated so solo/normal play is never affected.
+        internal static bool ExperimentalNetworked = false;
 
         internal static int Target => Mathf.Clamp(TargetPlayers, 4, 8);
         internal static float SpacingCut => Mathf.Clamp01(SpacingCutPercent / 100f);
@@ -181,6 +188,7 @@ namespace BoplUnbound
             {
                 Handler = handler;
                 Boxes.Clear();
+                ColorTeamAudit.LogFromResources(); // task 3: log real PlayerColors/TeamColors counts from the local scene
                 var orig = handler.characterSelectBoxes;
                 if (orig == null || orig.Length == 0) { Plugin.Log.LogWarning("[Unbound] no character select boxes to lay out."); return; }
                 _baseCount = orig.Length;
@@ -283,9 +291,10 @@ namespace BoplUnbound
                 if (box.gameObject.activeSelf != show) box.gameObject.SetActive(show);
                 if (!show) continue;
                 // When expanded past the authored count, every slot is scaled down, which pulls each box's
-                // (normally off-screen, above) ability panel into view. Force all shown slots into the empty
-                // "CLICK TO JOIN" state so the preview reads as clean equal slots.
-                if (k > _baseCount) ForceJoinVisual(box);
+                // (normally off-screen, above) inactive state panels into view. Hide whichever panels are
+                // not the box's current menuState (empty slots are in "join", joined players in
+                // select/ready/abilities) so a scaled slot reads cleanly. Re-applied per frame by TickPanels.
+                if (k > _baseCount) StatePanels.Apply(box);
                 var rt = RT(box);
                 rt.anchoredPosition = new Vector2(layout.CentersX[i], _rowY);
                 rt.localScale = _baseScale * layout.Scale;
@@ -293,30 +302,23 @@ namespace BoplUnbound
             Plugin.Log.LogInfo($"[Unbound] layout applied: showing {k}, scale={layout.Scale:F3}, spacing={layout.Spacing:F1}");
         }
 
-        /// <summary>Surgically show the empty "CLICK TO JOIN" prompt and hide the select/ready panels +
-        /// ability selectables, so a scaled-down slot doesn't reveal its (normally off-screen) ability grid.</summary>
-        private static void ForceJoinVisual(CharacterSelectBox box)
+        /// <summary>Per-frame pass (driven from Plugin.Tick): while the row is scaled down (more than the
+        /// authored slot count shown), hide each shown box's non-active state panels based on its live
+        /// menuState, so a joined+scaled player's parked panels never drift into view. No-op for the
+        /// unscaled default row and outside the local character-select.</summary>
+        internal static void TickPanels()
         {
+            if (Handler == null || Boxes.Count == 0 || VisibleCount <= _baseCount) return;
             try
             {
-                box.menuState = CharSelectMenu.join;
-                // Show only the JOIN prompt; hide every other state container (they sit off-screen at
-                // y~=3000 and would otherwise be pulled into view once the slot is scaled down).
-                SetGO(box.joinColor, true); SetGO(box.joinBorder, true);
-                SetGO(box.selectColor, false); SetGO(box.selectBorder, false);
-                SetGO(box.readyColor, false); SetGO(box.readyBorder, false);
-                SetGO(box.readyPlayerNameText, false);
-                SetGO(box.abilityGrid, false); // the AbilityGrid_leaveActive icon grid
-                SetGO(box.arrows, false);
-                var sel = box.selectables;
-                if (sel != null)
-                    for (int i = 1; i < sel.Count; i++)
-                        if (sel[i] != null) sel[i].gameObject.SetActive(false);
+                for (int i = 0; i < VisibleCount && i < Boxes.Count; i++)
+                {
+                    var box = Boxes[i];
+                    if (box != null && box.gameObject.activeSelf) StatePanels.Apply(box);
+                }
             }
-            catch (Exception e) { Plugin.Log.LogWarning("[Unbound] ForceJoinVisual: " + e.Message); }
+            catch (Exception e) { Plugin.Log.LogWarning("[Unbound] TickPanels: " + e.Message); }
         }
-
-        private static void SetGO(Component c, bool active) { if (c != null && c.gameObject.activeSelf != active) c.gameObject.SetActive(active); }
 
         /// <summary>A clone is instantiated while the authored slots are still parked off-screen, so its join
         /// animator captured the wrong "on-screen" position. Copy the template's real authored positions onto
@@ -374,17 +376,23 @@ namespace BoplUnbound
 
         internal static void Tick()
         {
-            if (PlayerExpansion.DevAutoDump && !_autoDumpDone)
+            if ((PlayerExpansion.DevAutoDump || PlayerExpansion.DevAutoOnline) && !_autoDumpDone)
             {
                 _bootTimer += Time.unscaledDeltaTime;
                 if (_bootTimer > 4f && SceneManager.GetActiveScene().name == "MainMenu")
                 {
                     _autoDumpDone = true;
-                    Plugin.Log.LogInfo("[Unbound] DevAutoDump: opening local CharacterSelect for a headless geometry dump...");
-                    try { SceneManager.LoadScene("CharacterSelect"); }
+                    // Online preview takes priority: the lobby is auto-created at SteamManager.Awake, so the
+                    // online scene can be opened directly (solo-host) to preview the networked row layout.
+                    string scene = PlayerExpansion.DevAutoOnline ? "ChSelect_online" : "CharacterSelect";
+                    Plugin.Log.LogInfo($"[Unbound] DevAutoDump: opening {scene} for a headless geometry dump...");
+                    try { SceneManager.LoadScene(scene); }
                     catch (Exception e) { Plugin.Log.LogError("[Unbound] DevAutoDump LoadScene failed: " + e); }
                 }
             }
+
+            // Ungated: keep scaled joined players' panels hidden every frame (real >4 local games too).
+            LocalCharSelectLayout.TickPanels();
 
             if (!PlayerExpansion.DevPreviewEnabled) return;
             var kb = Keyboard.current;

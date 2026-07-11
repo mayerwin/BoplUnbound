@@ -19,6 +19,10 @@ $proj  = Join-Path $repo "src\BoplUnbound\BoplUnbound.csproj"
 $dist  = Join-Path $repo "dist"
 $dll   = Join-Path $repo "src\BoplUnbound\bin\$Configuration\BoplUnbound.dll"
 
+# Derive the version from the csproj so the bundle/installer names always match the built DLL.
+$ver = ([xml](Get-Content $proj)).Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
+if (-not $ver) { $ver = "0.0.0" }
+
 Write-Host "Building BoplUnbound ($Configuration) against: $GameDir"
 dotnet build $proj -c $Configuration -p:GameDir="$GameDir"
 if ($LASTEXITCODE -ne 0) { throw "Build failed." }
@@ -38,7 +42,7 @@ if ($bepZip) {
     New-Item -ItemType Directory -Force -Path (Join-Path $stage "BepInEx\plugins") | Out-Null
     Copy-Item $dll (Join-Path $stage "BepInEx\plugins\BoplUnbound.dll") -Force
 
-    $bundle = Join-Path $dist "BoplUnbound-v0.1.0.zip"
+    $bundle = Join-Path $dist "BoplUnbound-v$ver.zip"
     Remove-Item $bundle -ErrorAction SilentlyContinue
     $sevenZip = "C:\Program Files\7-Zip\7z.exe"
     if (Test-Path $sevenZip) {
@@ -47,14 +51,14 @@ if ($bepZip) {
         Compress-Archive -Path (Join-Path $stage "*") -DestinationPath $bundle -Force
     }
     Remove-Item $stage -Recurse -Force
-    Write-Host "Assembled one-click bundle -> dist\BoplUnbound-v0.1.0.zip"
+    Write-Host "Assembled one-click bundle -> dist\BoplUnbound-v$ver.zip"
 } else {
     Write-Host "No BepInEx_win_x64_*.zip found in repo root; skipped bundle. Place one there to build it."
 }
 
 # Tiny single-file installer .exe via IExpress (built into Windows). ~0.8 MB.
 # It runs installer/install.ps1, which auto-detects the game, prompts, auto-elevates, and extracts the bundle.
-$bundle   = Join-Path $dist "BoplUnbound-v0.1.0.zip"
+$bundle   = Join-Path $dist "BoplUnbound-v$ver.zip"
 $iexpress = Join-Path $env:WINDIR "System32\iexpress.exe"
 if ((Test-Path $bundle) -and (Test-Path $iexpress)) {
     Write-Host "Building installer with IExpress..."
@@ -62,7 +66,7 @@ if ((Test-Path $bundle) -and (Test-Path $iexpress)) {
     Remove-Item $isrc -Recurse -Force -ErrorAction SilentlyContinue
     New-Item -ItemType Directory -Force $isrc | Out-Null
     Copy-Item (Join-Path $repo "installer\install.ps1") (Join-Path $isrc "install.ps1") -Force
-    Copy-Item $bundle (Join-Path $isrc "BoplUnbound-v0.1.0.zip") -Force
+    Copy-Item $bundle (Join-Path $isrc "BoplUnbound-v$ver.zip") -Force
 
     $exeOut = Join-Path $dist "BoplUnbound-Installer.exe"
     Remove-Item $exeOut -Force -ErrorAction SilentlyContinue
@@ -78,7 +82,7 @@ if ((Test-Path $bundle) -and (Test-Path $iexpress)) {
         "TargetName=$exeOut", 'FriendlyName=Bopl Unbound Installer',
         'AppLaunched=powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File install.ps1',
         'PostInstallCmd=<None>',
-        '[SourceFiles]', "SourceFiles0=$isrc\", '[SourceFiles0]', 'install.ps1=', 'BoplUnbound-v0.1.0.zip='
+        '[SourceFiles]', "SourceFiles0=$isrc\", '[SourceFiles0]', 'install.ps1=', "BoplUnbound-v$ver.zip="
     )
     $sedLines | Set-Content -Path $sed -Encoding ascii   # Set-Content writes CRLF (required by IExpress)
     Start-Process $iexpress -ArgumentList "/N", "/Q", $sed -Wait
@@ -89,4 +93,4 @@ if ((Test-Path $bundle) -and (Test-Path $iexpress)) {
     Write-Host "Skipped installer (need the bundle zip in dist and IExpress on Windows)."
 }
 
-Write-Host "Done. Release artifacts are in dist\ : BoplUnbound-Installer.exe, BoplUnbound-v0.1.0.zip, BoplUnbound.dll"
+Write-Host "Done. Release artifacts are in dist\ : BoplUnbound-Installer.exe, BoplUnbound-v$ver.zip, BoplUnbound.dll"
