@@ -58,6 +58,11 @@ namespace BoplUnbound
         private ConfigEntry<bool> _showBadge;
         private ConfigEntry<int> _badgeSizePercent;
         private ConfigEntry<string> _badgeColorHex;
+        private ConfigEntry<int> _targetPlayers;
+        private ConfigEntry<float> _lobbySpacingCutPercent;
+        private ConfigEntry<bool> _devLayoutPreview;
+        private ConfigEntry<bool> _devAutoDumpCharSelect;
+        private ConfigEntry<int> _devAutoDumpSlots;
 
         private static bool _configApplied;
         private float _statusTimer;
@@ -126,6 +131,27 @@ namespace BoplUnbound
             BadgeSizePercent = Mathf.Clamp(_badgeSizePercent.Value, 5, 100);
             BadgeColorHex = SanitizeHex(_badgeColorHex.Value);
 
+            _targetPlayers = Config.Bind("Multiplayer", "TargetPlayers", 8,
+                "Maximum players the lobby will lay out (clamped 4-8). Raises MAX_PLAYERS and the lobby slot count. "
+                + "NOTE: actually running more than 4 players over the network also needs the netcode packet protocol "
+                + "extended (not enabled yet) - this setting currently affects the lobby layout and local caps.");
+            _lobbySpacingCutPercent = Config.Bind("Multiplayer", "LobbySpacingCutPercent", 20f,
+                "When a 5th or later slot appears, first tighten the row spacing by this percent, then scale every "
+                + "slot down just enough that they all still fit the original row.");
+            _devLayoutPreview = Config.Bind("Multiplayer", "DevLayoutPreview", false,
+                "Developer: in the local Play character-select, F6/F5 show one more/fewer slot (4-8) and F7 logs slot "
+                + "geometry, so the dynamic layout can be previewed without real extra players.");
+            _devAutoDumpCharSelect = Config.Bind("Multiplayer", "DevAutoDumpCharSelect", false,
+                "Developer/headless: a few seconds after the main menu loads, automatically open the local "
+                + "character-select and log the computed 4-8 slot layout, then stop. Diagnostics for when no screen is visible.");
+            _devAutoDumpSlots = Config.Bind("Multiplayer", "DevAutoDumpSlots", 8,
+                "Developer/headless: how many slots the auto-dump should display (to preview a specific count).");
+            PlayerExpansion.TargetPlayers = _targetPlayers.Value;
+            PlayerExpansion.SpacingCutPercent = _lobbySpacingCutPercent.Value;
+            PlayerExpansion.DevPreviewEnabled = _devLayoutPreview.Value;
+            PlayerExpansion.DevAutoDump = _devAutoDumpCharSelect.Value;
+            PlayerExpansion.DevAutoDumpSlots = _devAutoDumpSlots.Value;
+
             var harmony = new Harmony(Guid);
 
             // CRITICAL: the LAN/direct-P2P fix. Patched first and on its own so nothing else can break it.
@@ -148,6 +174,11 @@ namespace BoplUnbound
 
             // Drives our per-frame work (overlay/F8/route-log), since the plugin's own Update isn't ticked.
             TryPatch(harmony, typeof(SteamManager_Update_Patch), enabled: true);
+
+            // MULTIPLAYER EXPANSION: raise caps + dynamic lobby layout (local character-select).
+            PlayerExpansion.ApplyCaps();
+            LobbyLayoutMath.SelfTest();
+            TryPatch(harmony, typeof(LocalCharSelect_Start_Patch), enabled: true);
 
             Log.LogInfo($"{Name} v{Version} loaded. Will patch Steam P2P transport after Steam init.");
         }
@@ -278,6 +309,9 @@ namespace BoplUnbound
                 if (kb != null && kb.f8Key.wasPressedThisFrame) ShowNetOverlay = !ShowNetOverlay;
             }
             catch { }
+
+            // Multiplayer-expansion dev harness (layout preview hotkeys + headless auto-dump).
+            try { PlayerExpansionDev.Tick(); } catch (Exception e) { Log.LogDebug("PlayerExpansionDev.Tick: " + e.Message); }
 
             // Refresh per-peer ping/route a few times a second (DetailedStatus allocates, so not every
             // frame). Done whenever connected - not only when the overlay is visible - so the ping-bug
