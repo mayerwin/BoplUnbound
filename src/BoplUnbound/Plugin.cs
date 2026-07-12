@@ -201,6 +201,12 @@ namespace BoplUnbound
             TryPatch(harmony, typeof(OnlineTeamLoop_Handler_Patch),   _experimentalNetworked.Value);
             TryPatch(harmony, typeof(OnlineTeamLoop_Csbox_Patch),     _experimentalNetworked.Value);
 
+            // EXPERIMENTAL in-match caps for >4 INDEPENDENT players (8-way FFA): synthesise the extra
+            // per-map team spawn points + bump the spawn occupancy counter, and grow the draw-winner UI so a
+            // >4-way draw can't overrun it. Gated so vanilla matches are byte-identical.
+            TryPatch(harmony, typeof(SpawnExpansion),       _experimentalNetworked.Value);
+            TryPatch(harmony, typeof(DrawWinnersExpansion), _experimentalNetworked.Value);
+
             // EXPERIMENTAL netcode: the p5..p8 start-protocol extension + raised Steam lobby cap.
             // Every patch is gated on the flag so the default online path stays vanilla.
             NetcodeExpansion.Install(harmony, _experimentalNetworked.Value);

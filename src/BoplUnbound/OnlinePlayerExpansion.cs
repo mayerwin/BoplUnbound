@@ -438,21 +438,22 @@ namespace BoplUnbound
         {
             _logged = true;
             int target = PlayerExpansion.Target;
-            Plugin.Log.LogInfo($"[Unbound] colour/team audit ({source}): PlayerColors.Length={PlayerColorCount}, "
-                + $"TeamColors.Length={TeamColorCount}, target={target}. "
-                + $"{(PlayerColorCount >= target ? "player colours OK" : "NOT ENOUGH player colours")}; "
-                + $"{(TeamColorCount >= target ? "team colours OK" : "NOT ENOUGH team colours")}.");
+            // For up to `target` INDEPENDENT players (FFA) we need `target` distinct player colours (slimes are
+            // tinted by player colour) AND `target` distinct teams. The maps ship 4 team colours + 4 team spawn
+            // points; we inject the missing team colours here and synthesise the missing spawn points at level
+            // load (SpawnExpansion), so 8-way FFA works. Team NUMBERS (not colours/positions) drive the sim.
+            Plugin.Log.LogInfo($"[Unbound] colour/team audit ({source}): PlayerColors.Length={PlayerColorCount} "
+                + $"(need >= {target}: {(PlayerColorCount >= target ? "OK" : "NOT ENOUGH")}), "
+                + $"TeamColors.Length={TeamColorCount} (need >= {target}; {(TeamColorCount >= target ? "OK" : "injecting the rest")}).");
             if (PlayerColorCount >= 0 && PlayerColorCount < target)
                 Plugin.Log.LogWarning($"[Unbound] only {PlayerColorCount} player colours defined; players beyond that "
-                    + "would need injected colours for a distinct look.");
-            if (TeamColorCount >= 0 && TeamColorCount < target)
-                Plugin.Log.LogWarning($"[Unbound] only {TeamColorCount} team colours defined; team auto-assign is clamped "
-                    + "to that so CSBox_online.Update won't index past teamColors[].");
+                    + "would not have a distinct slime colour.");
         }
 
-        /// <summary>Upper bound (exclusive) for the team auto-assign loops. Original is the literal 4
-        /// (teams 1..3). We raise it to the target, clamped to the number of team colours actually
-        /// available so downstream teamColors[team] lookups stay in range.</summary>
+        /// <summary>Upper bound (exclusive) for the team auto-assign loops. Vanilla is the literal 4 (assign a
+        /// distinct team among 1..3); we raise it to the target so up to 8 players each get their own team
+        /// (FFA). Clamped to the number of team colours actually available (which EnsureTeamColors grows to
+        /// the target) so downstream teamColors[team] lookups stay in range.</summary>
         internal static int TeamLoopBound()
         {
             int target = PlayerExpansion.Target;
@@ -462,11 +463,10 @@ namespace BoplUnbound
 
         private static bool _teamColorsEnsured;
 
-        /// <summary>The game ships only 4 team colours, which would cap a >4-player game at 4 teams (and the
-        /// clamp above would keep players 5-8 sharing team 0's colour). Grow the TeamColors asset(s) to the
-        /// target with generated, visually distinct entries so every player can have their own team colour.
-        /// Additive (indices 0..3 untouched) and cosmetic - team NUMBERS, not colours, drive the simulation -
-        /// and only runs in experimental mode. Must run before the team auto-assign loops.</summary>
+        /// <summary>The game ships only 4 team colours; for up to 8 independent teams we grow the TeamColors
+        /// asset(s) to the target with generated, visually distinct entries. Additive (indices 0..3 untouched)
+        /// and cosmetic - team NUMBERS, not colours, drive the simulation - and only runs in experimental mode.
+        /// Must run before the team auto-assign loops (called from a Start prefix).</summary>
         internal static void EnsureTeamColors()
         {
             if (_teamColorsEnsured) return;
@@ -503,8 +503,9 @@ namespace BoplUnbound
         }
     }
 
-    // Raise "for (byte b = 1; b < 4; b++)" -> "b < TeamLoopBound()" in the two team auto-assign sites.
-    // Each method contains exactly one ldc.i4.4 (the loop bound), so we replace the first occurrence.
+    // Raise "for (byte b = 1; b < 4; b++)" -> "b < TeamLoopBound()" in the two team auto-assign sites, so up
+    // to 8 players each auto-assign to their own team. Each method contains exactly one ldc.i4.4 (the loop
+    // bound), so we replace the first occurrence.
     [HarmonyPatch(typeof(CharacterSelectHandler_online), "Start")]
     internal static class OnlineTeamLoop_Handler_Patch
     {

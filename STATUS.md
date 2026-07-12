@@ -28,15 +28,27 @@ per-frame pass (`StatePanels.Apply`, driven from `Plugin.Tick`) that hides which
 are NOT the box's current `menuState`, so a *joined* player who is mid-select / ready / picking
 abilities also renders cleanly when scaled. Applies to both the local and online scenes.
 
-**3. Colours / teams.** Done, and it surfaced a real asset limit:
-- Runtime audit logs the real counts: **`PlayerColors.Length = 12`** (>= 8, fine - 8 players get 8
-  distinct slime colours, which is what the in-game slimes are tinted by) but **`TeamColors.Length = 4`**.
-- The team auto-assign loops (`for b = 1; b < 4`) in `CharacterSelectHandler_online.Start` and
-  `CSBox_online.Init` are raised to the target via IL transpilers (both confirmed patched in the log).
-- Because only 4 team colours ship, the mod **injects the missing team colours at runtime** (grows the
-  `TeamColors` asset to the target with generated, visually distinct entries; additive, cosmetic, gated
-  behind the experimental flag) so 8 distinct teams are actually possible. Confirmed in the log:
-  `injected 4 team colour(s) into a TeamColors asset (4 -> 8)`.
+**3. Colours / teams / spawn points (8 INDEPENDENT players).** Done. The goal is up to 8 *independent*
+players (8-way free-for-all = 8 distinct teams), which the game hardcodes against in three places, all
+now handled (gated behind the experimental flag, confirmed applying in the log):
+- Runtime audit logs the real asset counts: **`PlayerColors.Length = 12`** (>= 8, fine - in-game slimes
+  are tinted by *player* colour, so 8 are distinct) but **`TeamColors.Length = 4`** and each map ships
+  **4 team spawn points** (`GameSessionHandler.teamSpawns = Vec2[4]`).
+- **Team colours:** injected at runtime to reach the target (`injected 4 team colour(s) ... (4 -> 8)`) so
+  the lobby team-selector, `CSBox_online`, `SlimeController`, `PlayerCollision` etc. can index
+  `teamColors[team]` for teams 4-7 without going out of bounds. Additive (indices 0..3 untouched).
+- **Team auto-assign:** the `for b = 1; b < 4` loops in `CharacterSelectHandler_online.Start` and
+  `CSBox_online.Init` are raised to the target via IL transpilers so up to 8 players each get a distinct
+  team (FFA default).
+- **Spawn points (`SpawnExpansion`):** each level hardcodes 4 team spawns and `SpawnPlayers` indexes
+  `teamSpawns[team]` with an `int[4]` occupancy counter - **>4 distinct teams would index out of bounds
+  and crash the match at level load** (this was the real blocker for 8 independent players). The mod
+  synthesises the extra spawn points from the authored 4 using the game's own `teammateSpawnSpacing`
+  offset (a spot the game already uses for 2v2 team-mates, so it is guaranteed on-map), computed with the
+  fixed-point `Vec2`/`Fix` math so every client derives identical positions, and bumps the `int[4]`
+  counter to `int[8]` via a one-instruction transpile (`bumped SpawnPlayers occupancy counter int[4] ->
+  int[8]`, confirmed). This is untestable solo (needs a 5+ player match); the transpile + prefix are
+  confirmed applied.
 
 **4. Online lobby layout (`ChSelect_online`).** Implemented; **engine proven by geometry log**, full
 visual needs a 2nd player.
@@ -86,6 +98,29 @@ game's `StartRequestPacket` (fixed 105-byte, p1..p4) or `InputPacketQuad` (p1..p
 Every patch is defensive (try/catch, disengages to vanilla on any error) so a failure can never desync
 players 1..4. It is gated so with the flag off nothing here is even patched.
 
+## Hardcoded-4 sweep (what else assumed 4 players)
+
+A full sweep of the decompiled source for 4-player assumptions found that most player iteration is already
+dynamic (`PlayerHandler.GetPlayer(id)` / `PlayerList().Count` / `NumberOfTeams()` / `TeamsLeft()` all scale;
+`PlayerAverageCamera`, `ColorPool`, `InputUpdater`, all ability scripts are dynamic). The **legacy input
+axes** (`Constants.jumpL/horizL/...`, ids 1-4) that looked risky are **dead code** - no callers; in-game
+control runs entirely through the new Unity InputSystem, so local players 5-8 are unaffected. The real
+fixed-4 crash sites, all now handled:
+- `GameSessionHandler.SpawnPlayers` `teamSpawns[4]` / `int[4]` - fixed (SpawnExpansion, above).
+- team-colour asset indexing (`GameSessionHandler`, `SlimeController`, `PlayerCollision`) - fixed (colour
+  injection, above; runs in a `SpawnPlayers` prefix so it is guaranteed before the match, local or online).
+- `CharacterStatsList.winnersOfDraw[m]` - a >4-way simultaneous draw overran a size-4 UI array;
+  `DrawWinnersExpansion` grows it (clones the first icon along the row).
+- `CharacterSelectBox.occupiedRectangles`/`deviceIds` (`[5]`), `ColorPool` (`MAX_PLAYERS+1`), the local
+  `characterSelectBoxes[]` - already covered by `ApplyCaps` (raises `MAX_PLAYERS`, resizes the arrays) and
+  the local box cloning.
+
+Remaining are **cosmetic / no-crash** and deliberately left for now: players 5-8 get silent jump/land/walk
+SFX (the clips `slimeJump5..8` etc. don't exist; `AudioManager` logs and returns null, never throws); their
+kills don't count toward the "kill 2/3 at once" achievements (`AchievementHandler` guards ids 1-4); the
+exactly-4-player achievement checks don't fire at 8; and the winner-triangle art only has 2v2 / 3v1
+compositions. Replays stay fixed-4 (`InputPacketQuad`).
+
 ## What still needs the multi-machine test (cannot be done solo)
 
 This is the honest list of what a real 6-8 machine/account session must verify:
@@ -93,13 +128,17 @@ This is the honest list of what a real 6-8 machine/account session must verify:
 1. **The roster handshake round-trips.** Host with 5-8 players; every client should start into an
    N-player game with the correct colours/teams/abilities per player (watch the log:
    `sent RosterEx (N players)`, `received RosterEx`, `started an N-player game`).
-2. **Players 5-8 actually move and stay in sync** (the parallel-buffer + `Host.Update` injection). Watch
+2. **All N slimes spawn at distinct points** (the synthesised extra spawns). Watch for
+   `extended team spawns 4 -> N`; confirm no overlap/off-map spawns and no `IndexOutOfRange` at level load.
+   This one is also reachable **locally** with 5+ input devices (keyboard + gamepads), so it doesn't strictly
+   need multiple machines - just enough controllers.
+3. **Players 5-8 actually move and stay in sync** (the parallel-buffer + `Host.Update` injection). Watch
    for desyncs (the game logs "Desync occured"); the sim for players 1-4 should be unaffected either way.
-3. **Determinism over a full match**, including level transitions (`HostNextLevel` re-sends the roster;
+5. **Determinism over a full match**, including level transitions (`HostNextLevel` re-sends the roster;
    abilities for 5-8 are re-applied in `ForceLoadNextLevel` postfix).
-4. **The online lobby row with real joined players** - boxes (not just spinners) laid out + scaled in
+6. **The online lobby row with real joined players** - boxes (not just spinners) laid out + scaled in
    the row, joining/leaving mid-lobby, the exit animation.
-5. **Known refinements to check under load:** players 5-8's `targetDelayBufferSize` is not yet folded
+7. **Known refinements to check under load:** players 5-8's `targetDelayBufferSize` is not yet folded
    into the adaptive-delay max (line ~981 of `Host.Update` only reads p1..p4), so a high-ping 5-8 player
    may stall/stutter rather than grow everyone's buffer - a smoothness issue, not (expected to be) a
    desync. Replays remain fixed-4 (`InputPacketQuad`); >4 replays are out of scope for now.

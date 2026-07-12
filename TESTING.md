@@ -1,4 +1,4 @@
-# Testing BoplFix
+# Testing BoplUnbound
 
 ## A) LAN / direct-P2P fix (needs 2 PCs)
 
@@ -12,9 +12,9 @@ relay (~250 ms).
 > for a quick test).
 
 ### Install (BOTH PCs)
-- **Easiest:** extract `BoplFix-v1.0.0.zip` into the game folder (the one with `BoplBattle.exe`).
+- **Easiest:** extract `BoplUnbound-v0.2.0.zip` into the game folder (the one with `BoplBattle.exe`).
   Right-click *Bopl Battle -> Manage -> Browse local files* to find it. Launch once.
-- **If you already have BepInEx:** drop `BoplFix.dll` into `BepInEx\plugins\`.
+- **If you already have BepInEx:** drop `BoplUnbound.dll` into `BepInEx\plugins\`.
 
 ### Run
 1. Both players launch Bopl Battle.
@@ -29,7 +29,7 @@ fixed. (Note: a connection often starts on RELAY and flips to DIRECT a few secon
 negotiating, so give it a moment at the start of a match.)
 
 **Or via the log** (more detail) - first set `VerboseLogging = true` in
-`BepInEx\config\com.boplfix.cfg` (logging is off by default), then open
+`BepInEx\config\com.boplunbound.cfg` (logging is off by default), then open
 `...\Bopl Battle\BepInEx\LogOutput.log` on either PC (updates live).
 
 1. **ICE engine installed + fix loaded** - near the top:
@@ -80,3 +80,40 @@ Set `SaveDefaultPowerups = false` in the config to disable.
 
 > If the game's ability list/order ever changes in a future update, a saved index could map to a
 > different ability; just re-pick once and it re-saves.
+
+---
+
+## D) Dynamic lobby layout (1 PC)
+
+Confirms the character-select row shows 4 slots by default and scales to fit up to 8.
+
+1. Set `[Multiplayer] DevLayoutPreview = true` in `BepInEx\config\com.boplunbound.cfg`.
+2. Launch, open local **Play**.
+3. Press **F6 / F5** to add / remove a slot (4-8) and watch the row tighten then scale so every slot
+   still fits. **F7** logs the slot geometry to `BepInEx\LogOutput.log`.
+
+Headless (no screen needed): set `DevAutoDumpCharSelect = true` + `DevAutoDumpSlots = N` to auto-open
+local Play and log the computed N-slot layout, or `DevAutoOnline = true` to do the same for the online
+lobby. `scripts/capture.ps1` drives this and screenshots the result (DPI-aware, works with the screen
+locked).
+
+---
+
+## E) Experimental 6-8 player online (needs 6-8 PCs / accounts)
+
+The netcode extension changes the start-of-match wire format, so it **cannot** be tested on one machine.
+
+> **Every** player must install the mod and set `[Multiplayer] ExperimentalNetworked8 = true`. A player
+> without the flag (or without the mod) will not start correctly.
+
+1. On every PC, set `ExperimentalNetworked8 = true` (and `TargetPlayers = 8`).
+2. One hosts a private lobby; the rest join (Steam friends). The lobby row should grow past 4 as players
+   join, each with a distinct colour/team.
+3. Host starts the match. Watch `BepInEx\LogOutput.log` on each PC:
+   - host: `sent RosterEx (N players) ...`, `started an N-player game ...`
+   - clients: `received RosterEx (N players)`, `started an N-player game ...`
+   - `extended team spawns 4 -> N ...` (the extra spawn points), `injected ... team colour(s) ...`
+4. Confirm all N slimes **spawn at distinct points** and **move** (players 5-8 too), and that the match
+   stays in sync (no `Desync occured` in the log) across a full round and level transitions.
+
+See [STATUS.md](STATUS.md) for the full multi-machine checklist and the known refinements to watch.
