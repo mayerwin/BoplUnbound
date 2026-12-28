@@ -5,7 +5,7 @@
   - If already installed, offers to Reinstall/Update or Uninstall.
   - Auto-elevates (UAC) once if any target folder needs administrator rights to write
     (the Demo usually lives under Program Files).
-  - Install extracts the embedded BepInEx + plugin bundle; uninstall removes the mod
+  - Install extracts the embedded bundle (BepInEx, BoplUnbound, BoplFix); uninstall removes BoplUnbound only
     (and the BepInEx loader too, if no other mods are present).
 
   Uses the OS's built-in PowerShell + .NET Framework for the GUI, so the installer
@@ -170,7 +170,7 @@ if (-not $NoPrompt -and -not $Elevated) {
         if ("$r" -eq 'Cancel') { exit }
         $doUninstall = ("$r" -eq 'No')
     } else {
-        $r = Show-Msg ("Install Bopl Unbound into:`n$list`n`nClose the game first if it's open.`n(Both players need the mod for the LAN fix.)") 'Bopl Unbound' 'OKCancel' 'Question'
+        $r = Show-Msg ("Install Bopl Unbound into:`n$list`n`nClose the game first if it's open.`nBoplFix (direct LAN play, rooms, desync correction) comes with it.`n(Every player needs both mods.)") 'Bopl Unbound' 'OKCancel' 'Question'
         if ("$r" -ne 'OK') { exit }
     }
 }
@@ -183,7 +183,7 @@ if ($doUninstall) {
     if ($withOthers.Count -gt 0 -and -not $NoPrompt -and -not $Elevated) {
         $ol = ($withOthers | ForEach-Object { "  - " + (Game-Name $_) + "   ($_)" }) -join "`n"
         $r = Show-Msg ("Other BepInEx mods are installed alongside BoplUnbound in:`n$ol`n`n" +
-            "BoplUnbound will be removed either way. Do you also want to remove the BepInEx loader?`n`n" +
+            "BoplUnbound will be removed either way (BoplFix has its own installer). Do you also want to remove the BepInEx loader?`n`n" +
             "Yes = full vanilla reset (this ALSO removes your other mods)`n" +
             "No  = keep BepInEx and your other mods (recommended)") 'Bopl Unbound' 'YesNo' 'Warning'
         $dropLoader = ("$r" -eq 'Yes')

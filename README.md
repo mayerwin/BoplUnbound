@@ -1,269 +1,133 @@
 # Bopl Unbound (BoplUnbound)
 
-An unofficial [BepInEx](https://github.com/BepInEx/BepInEx) mod for **Bopl Battle** that lifts the
-built-in **4-player limit toward 6-8 players**, with a lobby that grows to fit. It also bundles the
-**direct LAN / P2P** fix and a couple of quality-of-life fixes (inherited from its sibling mod BoplFix).
+An unofficial [BepInEx](https://github.com/BepInEx/BepInEx) mod for **Bopl Battle** that lets you change the
+rules of the match: how big the slimes are, how fast they run, how strong gravity is, and how quickly
+abilities recharge. For everybody in the match, and changeable between two rounds. It can also open online
+games to **up to 8 players** (experimental).
 
-> **TL;DR:** Bopl Battle caps matches at 4 players. BoplUnbound adds a dynamic lobby that shows 4 slots by
-> default and scales to fit up to 8 as more players join, plus the netcode to actually run 6-8 players
-> online (experimental, behind a flag). It also restores fast direct LAN play (~1 ms instead of a
-> relayed ~250 ms) and remembers your keybindings and default powerups between launches.
+![The rules panel between two rounds](docs/screenshots/rules-between-rounds.png)
 
----
-
-## Features
-
-| Feature | What it does |
-| --- | --- |
-| **Dynamic lobby layout** | Shows 4 slots by default; as a 5th-8th player appears it first tightens the row spacing, then scales every slot down just enough that they all still fit. Works in local **Play** and in the online lobby. |
-| **6-8 player games (experimental)** | Behind `ExperimentalNetworked8` (default off): extends the start-of-match wire protocol to carry players 5-8, raises the Steam lobby cap, and synthesises the extra per-map spawn points + team colours so up to 8 independent players (free-for-all) can play. Needs every player to run the mod with the flag on, and multi-machine testing. |
-| **Direct LAN / P2P** | Restores direct (ICE) connections instead of relay-only, so peers on the same network connect directly (~1 ms instead of ~250 ms). The Steam relay stays as a fallback for normal internet play. |
-| **Keybinding memory** | Remembers your custom **keyboard/mouse** keybindings across launches (the game normally forgets them every time). |
-| **Default powerup memory** | Remembers your last chosen abilities/powerups and pre-selects them next launch. |
-| **In-game net overlay** | Press **F8** in an online match to show each peer's live ping and whether the connection is **DIRECT (LAN)** or via **RELAY**. |
-| **"Mod loaded" badge** | A small `+ BoplUnbound` badge above the main-menu version number, so it's obvious the mod is active. |
-
-Everything is toggleable in the config file, and all logging is **off by default**.
+It works on its own, and goes well with [BoplFix](https://github.com/mayerwin/BoplFix) (direct LAN play, rooms
+with a code, desync correction), which the installer brings along.
 
 ---
 
-## Player expansion (how it works)
+## The rules
 
-Bopl Battle is 4-player because of two separate hard limits, and BoplUnbound addresses both:
+The **rules** panel sits in the top right corner of the character select screens (local and online) and of the
+screen between two rounds, where people change their abilities. Click **-** and **+**; **reset** puts everything
+back to normal.
 
-- **The lobby / layout.** The character-select ships 4 authored slots. BoplUnbound clones them up to the
-  target count and lays every shown slot out in one centred row, reading the real authored positions at
-  runtime so the math is self-calibrating (`<= 4` slots are pixel-identical to vanilla; `>= 5` scale down
-  together to fit). This part is always on and needs no other player to preview it.
+| Rule | Steps | What it does |
+| --- | --- | --- |
+| **size** | x0.4 to x2.5 | Size of every slime at the start of a round. Abilities that make you grow or shrink work from there. |
+| **speed** | x0.5 to x3 | Running speed, and how well you steer in the air. |
+| **gravity** | x0.25 to x3 | For slimes and for everything that falls or is thrown: arrows, grenades, rocks... The highest falling speed stays the game's own. |
+| **recharge** | x0.25 to x5 | How fast abilities come back, in proportion to each one's own waiting time: at x2, one that takes 8 seconds takes 4, and one that takes 3 takes 1.5. |
 
-- **The netcode (experimental, `ExperimentalNetworked8 = false` by default).** The real reason Bopl is
-  4-player online is the protocol: the start handshake is a fixed packet with slots `p1..p4`, and the
-  per-frame input is aggregated into a fixed 4-wide structure. BoplUnbound layers a mod-owned roster
-  packet (up to 8 players) over the wire, syncs players 5-8's input alongside the game's own path, raises
-  the Steam lobby cap, injects the missing team colours, and synthesises the extra per-map **spawn points**
-  (each level hardcodes 4; the extras reuse the game's own team-mate offset so they land on valid ground)
-  so up to 8 independent players can spawn in a free-for-all. It is off by default because it changes the
-  wire format: **every player must run the mod with the flag on**, and it needs a real 6-8 machine test.
+Good to know:
 
-See [STATUS.md](STATUS.md) for exactly what is verified and what still needs the multi-machine test.
+- Online, **every player needs the mod**. If somebody doesn't have it, the panel names them, and the round is
+  played with the normal rules by everybody, so that the match stays the same on every PC.
+- **Everyone in the match can change the rules**, and everybody sees the change. To keep it to the host, set
+  `EveryoneCanChange = false` on the host's PC.
+- A change made during a round counts from the next one.
+- Your rules are remembered for next time.
+- A replay always uses the normal rules, so a match played with others doesn't replay correctly (the game's
+  replays hold button presses only).
 
 ---
 
-## Why LAN was broken (root cause)
+## More than 4 players online (experimental)
 
-Bopl Battle uses Steam's modern `SteamNetworkingSockets` P2P API (`CreateRelaySocket` / `ConnectRelay`).
-For two peers to connect **directly**, Steam uses **ICE** (the same NAT-traversal tech as WebRTC), and ICE
-is implemented in a separate native library, **`steamwebrtc64.dll`**. Three things were wrong:
+Set `ExperimentalNetworked8 = true` in the config of **every** player. The lobby then takes up to 8 players: from
+the 5th on, the player boxes move closer together and shrink to fit.
 
-1. **The ICE engine couldn't even load.** Bopl never shipped `steamwebrtc64.dll` next to its own
-   `steam_api64.dll`, and Steam doesn't add its own install folder to the game's DLL search path. So
-   Steam's networking failed to load the engine (`ICE failed: Failed to load steamwebrtc64.dll` /
-   `No ICE session factory`) and **every** connection - including same-room LAN - silently fell back to a
-   Steam Datagram Relay server (`Remote host is in data center 'lax'`, ~228 ms). **No amount of config can
-   fix this**, which is why it looks unfixable: there is no engine to do direct connections with.
-2. **ICE wasn't enabled.** Even with the engine present, the game never sets `P2P_Transport_ICE_Enable`,
-   and on Steam the default is relay-only (IP addresses aren't shared between peers - an anti-DoS measure).
-3. **No STUN server list.** Valve's docs note *"if you set this to an empty string, NAT piercing will not
-   be attempted"*, and it's empty by default, so ICE never gathers candidate addresses.
+![Eight players in the lobby](docs/screenshots/lobby-8-players.png)
 
-The mod fixes all three: it **copies `steamwebrtc64.dll` from your Steam client into the game folder** (so
-the engine loads), then sets `P2P_Transport_ICE_Enable = All` and a `P2P_STUN_ServerList`. The game's last
-build is from mid-2025, so the regression was triggered by a Steam-side change, not a game patch.
-
-This is purely a *transport* change - packet contents are identical, so it **cannot** cause desyncs in the
-game's lockstep netcode. The STUN servers are only used to *discover* addresses; actual LAN traffic stays
-on the LAN.
+Tested with 5 and 8 copies of the game playing each other on one PC, several rounds in a row, all in sync. Not
+yet played over the internet by 5 or more people. See [STATUS.md](STATUS.md).
 
 ---
 
 ## Requirements
 
-- Bopl Battle (Steam) on Windows (64-bit), launched through Steam at least once (so `steamwebrtc64.dll`
-  exists in your Steam client folder - the mod copies it from there).
-- For anything **networked** (the LAN fix, and the experimental 6-8 mode), *all* players must install the
-  mod. Direct (ICE) connections require both peers to have a working ICE engine; the 6-8 mode additionally
-  requires every player to enable the experimental flag. (The keybinding/powerup fixes are local and don't
-  require the other player to have the mod.)
-- Different Steam accounts (you can't run one account on two PCs at once).
-
----
+Bopl Battle (Steam) on Windows (64-bit), version 2.5.1.
 
 ## Install
 
-Do this on **every PC** for anything networked. Pick whichever option you like - all three install the same thing.
+Close the game first.
 
-### Option 1 - installer (easiest)
-Download and run **`BoplUnbound-Installer.exe`** (~0.8 MB). It finds your Bopl Battle install automatically,
-plus the free **Bopl Battle Demo** if you have it, and installs into each, asks you to confirm first. If a
-copy sits in a protected folder (e.g. *Program Files*, where the Demo usually lives) it automatically
-requests administrator rights (UAC). Close the game first if it's open.
+- **Installer (easiest):** run **`BoplUnbound-Installer.exe`**. It finds Bopl Battle (and the free Demo, if you
+  have it), asks before doing anything, and installs BepInEx, BoplFix and BoplUnbound. Windows SmartScreen may warn
+  because it isn't signed: **More info -> Run anyway**.
+- **Zip:** extract **`BoplUnbound-v0.3.0.zip`** into the game folder (Steam: right-click **Bopl Battle -> Manage ->
+  Browse local files**), so that `winhttp.dll` and the `BepInEx` folder sit next to `BoplBattle.exe`.
+- **Already have BepInEx 5 x64?** Drop **`BoplUnbound.dll`** into `BepInEx\plugins\`.
 
-> It uses Windows' built-in PowerShell, so there's nothing else to install. Being unsigned, Windows
-> SmartScreen may show *"Windows protected your PC"* - click **More info -> Run anyway**. If your
-> antivirus is strict about self-extracting installers, just use Option 2 instead (same mod).
-
-### Option 2 - one-click bundle (no installer)
-1. Close Bopl Battle.
-2. Open the game folder: in Steam, right-click **Bopl Battle -> Manage -> Browse local files**
-   (the folder containing `BoplBattle.exe`).
-3. Extract everything from **`BoplUnbound-v0.2.0.zip`** into that folder. When done, `winhttp.dll` and a
-   `BepInEx` folder sit next to `BoplBattle.exe`.
-4. Launch the game once. Done.
-
-### Option 3 - just the plugin (if you already have BepInEx 5 x64)
-Drop **`BoplUnbound.dll`** into `BepInEx\plugins\`.
-
-> The three downloads are the same mod in different wrappers: the **installer** does it for you, the
-> **zip** is the mod plus the BepInEx loader to extract manually, and the **dll** is only the mod (for
-> people who already run BepInEx).
-
-The mod copies `steamwebrtc64.dll` into the game folder automatically on first launch - you don't need to
-find or copy any DLL yourself.
-
----
+A `+ BoplUnbound` line above the version number in the main menu shows that it is there.
 
 ## Uninstall
 
-**Easiest:** run **`BoplUnbound-Installer.exe`** again. When it detects the mod is already installed it asks
-*Reinstall / **Uninstall** / Cancel* - choose **Uninstall**. It removes the mod, and if BoplUnbound was your
-only BepInEx mod it removes the BepInEx loader too, returning the game to vanilla. If you have **other
-BepInEx mods** (even ones tucked in their own subfolder), it leaves BepInEx and those mods alone, and only
-does a full vanilla reset if you explicitly confirm. (It auto-elevates if the folder needs admin rights.)
-
-**Manually:** delete `BepInEx\plugins\BoplUnbound.dll` (and `BepInEx\config\com.boplunbound.cfg`). To
-remove the loader entirely as well, also delete the `BepInEx` folder, `winhttp.dll`, `doorstop_config.ini`
-and `.doorstop_version` from the game folder - but only if you have no other BepInEx mods. (Leaving the
-copied `steamwebrtc64.dll` behind is harmless - it just lets Steam do direct connections.)
+Run the installer again and choose **No** (= uninstall), or delete `BepInEx\plugins\BoplUnbound.dll`. Other mods,
+BoplFix included, stay.
 
 ---
 
 ## Configuration
 
-After the first launch, settings are at `BepInEx\config\com.boplunbound.cfg`:
+`BepInEx\config\com.boplunbound.cfg`, written the first time the game starts:
 
 ```ini
+[Rules]
+SizePercent = 100             # what the panel shows, in percent; the panel writes these
+SpeedPercent = 100
+GravityPercent = 100
+RechargePercent = 100
+EveryoneCanChange = true      # as host: let the other players change the rules too
+ShowPanel = true              # without the panel, the values above still apply
+
 [Multiplayer]
-TargetPlayers = 8             # max players the lobby lays out (clamped 4-8)
-LobbySpacingCutPercent = 20   # on the 5th+ slot, tighten spacing this % first, then scale to fit
-ExperimentalNetworked8 = false  # EXPERIMENTAL 6-8 player ONLINE mode (extended wire protocol + lobby
-                                #   cap + extra spawn points/team colours). OFF by default. Needs EVERY
-                                #   player to run this mod with it on, and multi-machine testing. With it
-                                #   off, online play and the netcode are unchanged from vanilla.
-# Dev/preview: DevLayoutPreview (F6/F5/F7 in local Play), DevAutoDumpCharSelect + DevAutoDumpSlots,
-# DevAutoOnline (headless online-lobby preview). All false by default.
-
-[Netcode]
-EnableDirectP2P = true        # the LAN fix (copy ICE engine + enable ICE)
-PreferDirectOverRelay = true  # bias toward the fast direct route
-StunServerList = stun.l.google.com:19302,stun1.l.google.com:19302  # activates ICE candidate gathering
-
-[QualityOfLife]
-SaveKeybindings = true        # remember keyboard/mouse binds
-SaveDefaultPowerups = true    # remember chosen abilities
+ExperimentalNetworked8 = false  # more than 4 players online; every player needs it on
+TargetPlayers = 8             # how many players that mode allows
+LobbySpacingCutPercent = 20   # from the 5th player on: this much closer first, then smaller
+DevLayoutPreview = false      # for developers: F6/F5 in the local character select add/remove a box
 
 [Badge]
-ShowBadge = true              # "+ BoplUnbound" badge above the main-menu version number
-BadgeSizePercent = 24         # badge size as a % of the version number
-BadgeColorHex = 1B5E20        # badge colour (hex RGB, no '#'); e.g. 0A4DA0 blue, B5530A orange
-
-[Diagnostics]
-ShowNetOverlay = false        # in-game ping + DIRECT/RELAY overlay; press F8 in a match to toggle
-VerboseLogging = false        # troubleshooting only - see below
+ShowBadge = true
 ```
-
-### Enabling verbose logging (troubleshooting)
-
-Logging is **off by default** for clean, quiet play. If a direct connection isn't forming and you want to
-see why, set:
-
-```ini
-[Diagnostics]
-VerboseLogging = true
-```
-
-Relaunch, reproduce the match, then read `BepInEx\LogOutput.log`. With it on, the mod writes the full
-Steam ICE/relay negotiation plus a per-peer `[Route]` block (ping + route) every few seconds, which shows
-exactly whether the connection went DIRECT or via RELAY and why. Set it back to `false` for normal play -
-**the LAN fix itself is always on regardless of this setting.**
 
 ---
 
-## Verifying
+## How it works
 
-See [TESTING.md](TESTING.md) for the full 2-PC LAN procedure and which log lines confirm a direct
-connection. The quickest LAN check: press **F8** during an online match and look for **DIRECT (LAN)** with a
-low ping. For the lobby layout, set `[Multiplayer] DevLayoutPreview = true`, open local **Play**, and press
-**F6 / F5** to add / remove a slot and watch the row re-fit.
+Every PC in a Bopl Battle match simulates the whole match from everybody's button presses, with fixed-point
+numbers, so the rules must be exactly the same everywhere from the first tick of a round to the last.
 
----
+- **Applying them** (`Rules.cs`): the values are multiplied in the places where the game reads them, by one small
+  patch that goes over a table of (method, value, how many times it is read). If a game update changes one of those
+  methods, the count no longer fits, and the mod switches the rules off and says so, rather than half apply them.
+  At x1 nothing is multiplied.
+- **Agreeing on them** (`RulesLink.cs`): the host sends the rules of the round right before the game's own start
+  message, over the same ordered connection, so they are always there first. Players who have the mod say so when
+  they join; as long as one hasn't, the host sends normal rules. The messages are 40 bytes long, a size the game
+  doesn't know and ignores.
+- **More than 4 players** (`NetcodeExpansion.cs` and others): see [STATUS.md](STATUS.md). Off, none of it is installed.
 
 ## Build from source
 
-Requires the .NET SDK. References resolve against your local game install.
+Needs the .NET SDK and the game.
 
 ```powershell
-# default game path is D:\SteamLibrary\steamapps\common\Bopl Battle
-dotnet build src/BoplUnbound/BoplUnbound.csproj -c Release
-
-# different install location:
 dotnet build src/BoplUnbound/BoplUnbound.csproj -c Release -p:GameDir="C:\Program Files (x86)\Steam\steamapps\common\Bopl Battle"
 ```
 
-The output `BoplUnbound.dll` lands in `src/BoplUnbound/bin/Release/`. On Windows, **`build.ps1`** produces
-all three release artifacts in `dist/`: the plugin DLL, the one-click bundle zip, and the installer `.exe`
-(built with the built-in IExpress, wrapping `installer/install.ps1` + the bundle - ~0.8 MB). It derives the
-version from the csproj, so bumping `<Version>` there updates the artifact names too.
-
-The mod targets `netstandard2.1` and references BepInEx, 0Harmony, and the game's
-`Assembly-CSharp` / `Facepunch.Steamworks.Win64` / `UnityEngine` / `Unity.InputSystem` assemblies.
-
----
-
-## How it works (technical)
-
-- **Lobby layout** - a Harmony postfix on the local and online character-select `Start` clones the authored
-  slot boxes up to the target and lays them out with a self-calibrating spacing/scale computed from the
-  real authored positions. A per-frame pass hides whichever state panels are not a box's current menu
-  state, so scaled joined players render cleanly.
-- **6-8 netcode (experimental)** - a mod-owned `RosterEx` packet carries the full line-up; the host sends
-  it and modded clients start from it. `Host.ProcessNetworkPackets` is re-implemented (byte-identical for
-  players 1-4) to capture players 5-8's input into a parallel buffer, applied via a one-instruction IL
-  injection in `Host.Update`. The Steam lobby cap, team colours, and per-map spawn points are extended to
-  fit. Everything is gated behind `ExperimentalNetworked8` and disengages to vanilla on any error.
-- **LAN fix** - In `Awake`, `EnsureWebRtcDll()` copies `steamwebrtc64.dll` from the Steam client
-  (located via `HKCU\Software\Valve\Steam\SteamPath`, with `%ProgramFiles%` fallbacks) into the game
-  folder if it isn't already there, so Steam's networking can load the ICE engine. Then a Harmony postfix
-  on `Steamworks.SteamClient.Init` sets the global config values `P2P_Transport_ICE_Enable = 0x7fffffff`,
-  `P2P_Transport_ICE_Penalty = 0`, and `P2P_STUN_ServerList` via the Facepunch wrapper.
-- **Keybindings** - Saved as `InputControl.path` strings (PlayerPrefs) when a rebind completes
-  (`KeyBindButton.UpdateKeybind`), and re-applied for keyboard players in `InputUpdater.Init` if they
-  haven't rebound this session.
-- **Powerups** - The chosen ability index is saved (`SelectAbility.UpdatePlayerInit`) and pre-selected
-  when a player freshly joins character-select (`CharacterSelectBox.OnEnterSelect`).
-- **Overlay / badge** - The overlay reads each peer's `Connection.DetailedStatus()` to classify the route
-  (a "data center" line = RELAY; a private IP = DIRECT/LAN). The badge is a standalone text element placed
-  relative to the rendered version number in a postfix on `printText.Awake` (it never modifies the version
-  label, and runs *after* `Constants.version` is captured, so lobby version-matching is untouched).
-
-Per-frame work (overlay, F8, route logging) is driven from a Harmony hook on `SteamManager.Update`,
-because this game never ticks a BepInEx plugin's own `Update()`/`OnGUI()`. The LAN-fix patch is applied
-first and in isolation, so a failure in any other patch can never disable it.
-
----
-
-## Compatibility & safety
-
-- Does not modify any game files; it's a standard BepInEx plugin. (It does copy Valve's own
-  `steamwebrtc64.dll` into the game folder to enable direct connections.)
-- With `ExperimentalNetworked8` off, online play and the netcode are byte-for-byte vanilla - all the
-  6-8-player patches are gated behind the flag.
-- The LAN fix only changes how packets are *routed*, not their contents - safe for the deterministic
-  lockstep netcode (no desyncs).
-- Keybindings and powerup defaults are local UI state and are never sent over the network.
+`build.ps1` makes the DLL, the zip and the installer in `dist/`. It takes `BoplFix.dll` from a BoplFix checkout next
+to this one (build that first). How to test: [TESTING.md](TESTING.md).
 
 ---
 
 ## Disclaimer
 
-Unofficial and not affiliated with or endorsed by the developer of Bopl Battle. Provided as-is under
-the MIT License (see [LICENSE](LICENSE)). It only contains original mod code - no game assets.
+Unofficial and not affiliated with or endorsed by the developer of Bopl Battle. Provided as-is under the MIT
+License (see [LICENSE](LICENSE)). It only contains original mod code, no game assets.

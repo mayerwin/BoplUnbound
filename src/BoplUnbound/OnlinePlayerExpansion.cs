@@ -27,10 +27,8 @@ namespace BoplUnbound
     //   3. Raises the team auto-assign loops (for b = 1; b < 4) to the target, and logs the real
     //      PlayerColors / TeamColors counts at runtime.
     //
-    // ALL of the geometry/cloning work here is gated behind the experimental flag, because going past
-    // 4 players online only makes sense together with the netcode extension (NetcodeExpansion), and for
-    // <= 4 players the layout is a no-op (authored positions returned unchanged). With the flag off the
-    // online lobby is byte-for-byte vanilla.
+    // Installed by NetcodeExpansion, together with the network part or not at all. For <= 4 players the
+    // layout changes nothing (the authored positions come back unchanged).
     // ================================================================================================
 
     // ------------------------------------------------------------------------------------------------
@@ -99,13 +97,11 @@ namespace BoplUnbound
         // raised loop bound that depends on their count) are in place first.
         private static void Prefix()
         {
-            if (!PlayerExpansion.ExperimentalNetworked) return;
             ColorTeamAudit.EnsureTeamColors();
         }
 
         private static void Postfix(CharacterSelectHandler_online __instance)
         {
-            if (!PlayerExpansion.ExperimentalNetworked) return;
             OnlineCharSelectLayout.Setup(__instance);
         }
     }
@@ -115,7 +111,6 @@ namespace BoplUnbound
     {
         private static void Postfix(CharacterSelectHandler_online __instance)
         {
-            if (!PlayerExpansion.ExperimentalNetworked) return;
             OnlineCharSelectLayout.TickPerFrame(__instance);
         }
     }
@@ -132,13 +127,9 @@ namespace BoplUnbound
         private static Vector3 _baseScale = Vector3.one;
         private static int _baseCount = 4;
         private static bool _ready;
-        private static bool _dumpPending;
-        private static int _dumpFrames;
 
         private static readonly FieldInfo OriginalHeightsField =
             AccessTools.Field(typeof(AnimateInOutUI), "originalHeights");
-        private static readonly FieldInfo CsboxAnimateInOutField =
-            AccessTools.Field(typeof(CSBox_online), "animateInOut");
 
         internal static void Setup(CharacterSelectHandler_online handler)
         {
@@ -178,16 +169,6 @@ namespace BoplUnbound
                     Plugin.Log.LogWarning("[Unbound] online lobby: local box and network boxes have different parents; "
                         + "row layout assumes a shared coordinate space and may need per-parent mapping.");
 
-                // One-time authored geometry (before we move anything) to understand the real scene layout.
-                // Diagnostic only - useful when debugging the real 2-player case; off outside the dev preview.
-                if (PlayerExpansion.DevAutoOnline)
-                {
-                    Plugin.Log.LogInfo("[Unbound] --- authored online geometry (untouched) ---");
-                    DumpBox("authored local", localRt, localBox.gameObject.activeSelf, null);
-                    for (int i = 0; i < netBoxes.Length; i++)
-                        DumpBox($"authored remote {i}", RT(netBoxes[i].transform), netBoxes[i].gameObject.activeSelf, null);
-                }
-
                 Plugin.Log.LogInfo($"[Unbound] ChSelect_online: {_baseCount} authored slots (1 local + {netBoxes.Length} remote), "
                     + $"width={_boxWidth:F1}, rowY={_rowY:F1}, target={target}, "
                     + $"centersX=[{string.Join(", ", Array.ConvertAll(_baseCentersX, x => x.ToString("F0")))}]");
@@ -224,13 +205,6 @@ namespace BoplUnbound
                 _ready = true;
                 Plugin.Log.LogInfo($"[Unbound] ChSelect_online ready: {_netBoxes.Count} remote boxes, {_circles.Count} loading circles.");
 
-                // Solo preview: pretend we're looking for players so the empty slots show their spinners and
-                // TickPerFrame lays out the full target-wide row (otherwise a 1-player lobby is just 4 slots).
-                if (PlayerExpansion.DevAutoOnline)
-                {
-                    SteamManager.currentlyLookingForPlayers = true;
-                    _dumpPending = true;
-                }
                 TickPerFrame(handler); // place everything for the initial membership
             }
             catch (Exception e) { Plugin.Log.LogError("[Unbound] OnlineCharSelectLayout.Setup: " + e); _ready = false; }
@@ -249,19 +223,15 @@ namespace BoplUnbound
                 int connected = 0;
                 var mgr = SteamManager.instance;
                 if (mgr != null && mgr.connectedPlayers != null) connected = mgr.connectedPlayers.Count;
-                bool looking = SteamManager.currentlyLookingForPlayers;
 
                 // Don't fight the exit animation: the handler disables the local box while animating back
                 // to the main menu (and slides its root off-centre), so leave positions alone then.
                 var localBox = handler.characterSelectBox;
                 if (localBox == null || !localBox.enabled) return;
 
-                // 4 slots by default, growing with live membership up to the target (spacing cut first, then
-                // uniform scale). For n <= baseCount ComputeRow returns the authored positions unchanged, so a
-                // normal <=4 lobby is pixel-identical to vanilla. The dev preview forces the full target row so
-                // the whole path can be exercised solo. (`looking` kept for readability of the intent.)
-                _ = looking;
-                int n = PlayerExpansion.DevAutoOnline ? PlayerExpansion.Target : Mathf.Max(_baseCount, 1 + connected);
+                // For n <= baseCount ComputeRow returns the authored positions, so up to 4 players look as in the
+                // normal game.
+                int n = Mathf.Max(_baseCount, 1 + connected);
                 n = Mathf.Clamp(n, _baseCount, PlayerExpansion.Target);
 
                 var layout = LobbyLayoutMath.ComputeRow(_baseCentersX, _boxWidth, n, PlayerExpansion.SpacingCut);
@@ -307,42 +277,8 @@ namespace BoplUnbound
                         }
                     }
                 }
-
-                // Headless preview: after a few frames (so the scene has settled) log the online row geometry.
-                if (_dumpPending && ++_dumpFrames > 20)
-                {
-                    _dumpPending = false;
-                    DumpGeometry(n, scale.x);
-                }
             }
             catch (Exception e) { Plugin.Log.LogWarning("[Unbound] OnlineCharSelectLayout.TickPerFrame: " + e.Message); }
-        }
-
-        private static void DumpGeometry(int n, float scale)
-        {
-            try
-            {
-                Plugin.Log.LogInfo($"[Unbound] --- online slot geometry dump (showing {n} of {1 + _netBoxes.Count}, scale={scale:F3}) ---");
-                DumpBox("slot 0 (local)", RT(_handler.characterSelectBox.transform), _handler.characterSelectBox.gameObject.activeSelf, null);
-                for (int i = 0; i < _netBoxes.Count; i++)
-                {
-                    if (_netBoxes[i] == null) continue;
-                    bool spin = i < _circles.Count && _circles[i] != null && _circles[i].enabled;
-                    DumpBox($"slot {i + 1} (remote,vis={_netBoxes[i].isVisible})", RT(_netBoxes[i].transform), _netBoxes[i].gameObject.activeSelf, spin);
-                    if (i < _circles.Count && _circles[i] != null)
-                        DumpBox($"  circle {i}", _circles[i].rectTransform, _circles[i].enabled, null);
-                }
-            }
-            catch (Exception e) { Plugin.Log.LogWarning("[Unbound] online DumpGeometry: " + e.Message); }
-        }
-
-        private static void DumpBox(string label, RectTransform rt, bool active, bool? spinner)
-        {
-            var w = rt.position; // world
-            Plugin.Log.LogInfo($"[Unbound]   {label}: active={active}{(spinner.HasValue ? " spin=" + spinner.Value : "")} "
-                + $"anchoredPos=({rt.anchoredPosition.x:F0},{rt.anchoredPosition.y:F0}) world=({w.x:F1},{w.y:F1}) "
-                + $"scale={rt.localScale.x:F3} anchorMin=({rt.anchorMin.x:F2},{rt.anchorMin.y:F2}) anchorMax=({rt.anchorMax.x:F2},{rt.anchorMax.y:F2}) "
-                + $"pivot=({rt.pivot.x:F2},{rt.pivot.y:F2}) parent={rt.parent?.name}");
         }
 
         /// <summary>A clone is instantiated while the template's panels are parked off-screen, so its
@@ -361,9 +297,6 @@ namespace BoplUnbound
                     var oh = OriginalHeightsField?.GetValue(tAnims[i]) as float[];
                     if (oh != null) OriginalHeightsField.SetValue(cAnims[i], (float[])oh.Clone());
                 }
-                // CSBox_online caches its own AnimateInOutUI in Awake; the clone's Awake already ran and
-                // cached the clone's component, so nothing else to rewire.
-                _ = CsboxAnimateInOutField;
             }
             catch (Exception e) { Plugin.Log.LogWarning("[Unbound] FixCloneAnimators: " + e.Message); }
         }

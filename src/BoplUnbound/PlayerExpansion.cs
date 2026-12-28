@@ -4,40 +4,24 @@ using System.Reflection;
 using HarmonyLib;
 using UnityEngine;
 using UnityEngine.InputSystem;
-using UnityEngine.SceneManagement;
 
 namespace BoplUnbound
 {
     // ============================================================================================
-    // BoplUnbound: expand Bopl Battle beyond its built-in 4-player limit.
+    // More than 4 players: the caps, and the local character select. A 5th box first moves the boxes
+    // closer together, then all of them shrink just enough to fit the original row. The layout math is
+    // a pure function. The online lobby is in OnlinePlayerExpansion, the network part in
+    // NetcodeExpansion, the maps' spawn points in SpawnExpansion.
     //
-    // This file contains the parts that are safe to develop and verify WITHOUT a live multiplayer
-    // session: raising the player-count caps, and the dynamic lobby layout (show 4 slots by
-    // default; when a 5th+ slot appears, first tighten the spacing, then scale every element down
-    // just enough that they all still fit the original row). The layout math is a pure function so
-    // it can be self-tested from a log at boot; the Unity application clones the extra slot objects
-    // and positions/scales them.
-    //
-    // NOTE: the networked *simulation* still starts from a fixed 4-player wire packet
-    // (StartRequestPacket, p1..p4). Actually running 6-8 players over the network needs that packet
-    // protocol extended on every client and cannot be tested here. That work is deliberately NOT in
-    // this file; see STATUS.md.
+    // Nothing of this is installed unless ExperimentalNetworked8 (or the layout preview) is on.
     // ============================================================================================
     internal static class PlayerExpansion
     {
         // Config (bound in Plugin.Awake).
         internal static int TargetPlayers = 8;      // desired maximum (clamped 4..8)
         internal static float SpacingCutPercent = 20f; // "first reduce the spacing between players by 20%"
-        internal static bool DevPreviewEnabled = false; // F5/F6 to cycle visible slot count; F7 dumps geometry
-        internal static bool DevAutoDump = false;   // headless: after boot, load CharacterSelect + dump + lay out
-        internal static int DevAutoDumpSlots = 8;   // how many slots the headless dump should display
-        internal static bool DevAutoOnline = false; // headless: after boot, open ChSelect_online (solo-host) + lay out
-
-        // Master switch for the EXPERIMENTAL networked 6-8 mode: online lobby layout + the p5..p8 wire
-        // protocol extension + the raised Steam lobby cap. Default OFF, so with it off the online lobby
-        // and netcode are byte-for-byte vanilla. Needs EVERY player to run this mod with it on, and
-        // real multi-machine testing. Gated so solo/normal play is never affected.
-        internal static bool ExperimentalNetworked = false;
+        internal static bool DevPreviewEnabled = false; // F5/F6 cycle the visible slot count
+        internal static bool Enabled = false;           // the whole mode; every player needs it on
 
         internal static int Target => Mathf.Clamp(TargetPlayers, 4, 8);
         internal static float SpacingCut => Mathf.Clamp01(SpacingCutPercent / 100f);
@@ -124,37 +108,10 @@ namespace BoplUnbound
             return new RowLayout { CentersX = centers, Scale = scale, Spacing = spacing };
         }
 
-        /// <summary>Log the computed layout for n = baseCount..8 against synthetic geometry, so the
-        /// algorithm can be verified from the BepInEx log without a live scene.</summary>
-        internal static void SelfTest()
-        {
-            try
-            {
-                // Synthetic 4-slot row: centers at -600,-200,200,600 (spacing 400). Slots butt up, so a
-                // slot's footprint ~= spacing; the base row occupies baseCount*s0 = 4*400 = 1600.
-                float[] baseCenters = { -600f, -200f, 200f, 600f };
-                float s0 = 400f, footprint = 1600f;
-                float cut = PlayerExpansion.SpacingCut;
-                Plugin.Log.LogInfo($"[Unbound] layout self-test (base spacing={s0}, footprint={footprint}, spacingCut={cut:P0}):");
-                for (int n = 4; n <= 8; n++)
-                {
-                    var r = LobbyLayoutMath.ComputeRow(baseCenters, 100f, n, cut);
-                    float occupied = n * r.Spacing;                         // n slots each ~spacing wide
-                    float left = r.CentersX[0] - r.Spacing * 0.5f;
-                    float right = r.CentersX[n - 1] + r.Spacing * 0.5f;
-                    Plugin.Log.LogInfo($"[Unbound]   n={n}: scale={r.Scale:F3} spacing={r.Spacing:F1} "
-                        + $"footprint={occupied:F0} edges=[{left:F0}..{right:F0}] "
-                        + $"fits={(occupied <= footprint + 0.5f)}");
-                }
-            }
-            catch (Exception e) { Plugin.Log.LogError("[Unbound] SelfTest failed: " + e); }
-        }
     }
 
     // ----------------------------------------------------------------------------------------------
     // Local "CharacterSelect" scene: clone the 4 authored slot boxes up to Target, and lay them out.
-    // Verifiable headlessly (clean clone + logged geometry); the visual polish is a dev-preview the
-    // user drives with F5/F6 when a screen is available.
     // ----------------------------------------------------------------------------------------------
     [HarmonyPatch(typeof(CharacterSelectHandler), "Start")]
     internal static class LocalCharSelect_Start_Patch
@@ -227,53 +184,8 @@ namespace BoplUnbound
                 VisibleCount = _baseCount; // show 4 by default
                 ApplyLayout(VisibleCount);
                 Plugin.Log.LogInfo($"[Unbound] CharacterSelect ready with {Boxes.Count} slot objects (showing {VisibleCount}).");
-
-                // Headless diagnostics: also compute+apply the full target layout against the REAL scene
-                // geometry so a log run (no visible screen) proves cloning + layout work end to end.
-                if (PlayerExpansion.DevAutoDump)
-                {
-                    ApplyLayout(Mathf.Clamp(PlayerExpansion.DevAutoDumpSlots, 1, Boxes.Count));
-                    DumpGeometry();
-                }
             }
             catch (Exception e) { Plugin.Log.LogError("[Unbound] LocalCharSelectLayout.Setup: " + e); }
-        }
-
-        /// <summary>Recursively log a box's child tree (name, active, Y, graphic) to identify what renders
-        /// the ability panel, so it can be hidden precisely rather than by guesswork.</summary>
-        internal static void DumpHierarchy(Transform t, int depth)
-        {
-            try
-            {
-                string indent = new string(' ', depth * 2);
-                var rt = t as RectTransform;
-                string pos = rt != null ? $"y={rt.anchoredPosition.y:F0}" : "";
-                var img = t.GetComponent<UnityEngine.UI.Graphic>();
-                string gfx = img != null ? ("[" + img.GetType().Name + (img.enabled ? "" : ":off") + "]") : "";
-                Plugin.Log.LogInfo($"[Unbound] tree {indent}{t.name} active={t.gameObject.activeSelf} {pos} {gfx}");
-                if (depth >= 2) return; // two levels deep is enough to spot the panel container
-                for (int i = 0; i < t.childCount; i++) DumpHierarchy(t.GetChild(i), depth + 1);
-            }
-            catch { }
-        }
-
-        /// <summary>Log every slot's live position/scale (for headless verification of the layout).</summary>
-        internal static void DumpGeometry()
-        {
-            try
-            {
-                Plugin.Log.LogInfo($"[Unbound] --- slot geometry dump (showing {VisibleCount} of {Boxes.Count}) ---");
-                for (int i = 0; i < Boxes.Count; i++)
-                {
-                    var box = Boxes[i];
-                    if (box == null) { Plugin.Log.LogInfo($"[Unbound]   slot {i}: <null>"); continue; }
-                    var rt = RT(box);
-                    Plugin.Log.LogInfo($"[Unbound]   slot {i}: active={box.gameObject.activeSelf} "
-                        + $"pos=({rt.anchoredPosition.x:F0},{rt.anchoredPosition.y:F0}) scale={rt.localScale.x:F3} "
-                        + $"rectW={rt.rect.width:F0} rectIndex={box.RectangleIndex}");
-                }
-            }
-            catch (Exception e) { Plugin.Log.LogWarning("[Unbound] DumpGeometry: " + e.Message); }
         }
 
         /// <summary>Show the first k boxes laid out per the spec; hide the rest.</summary>
@@ -302,11 +214,21 @@ namespace BoplUnbound
             Plugin.Log.LogInfo($"[Unbound] layout applied: showing {k}, scale={layout.Scale:F3}, spacing={layout.Spacing:F1}");
         }
 
-        /// <summary>Per-frame pass (driven from Plugin.Tick): while the row is scaled down (more than the
+        /// <summary>Every frame: the preview keys, and the panels of a shrunken row.</summary>
+        internal static void Tick()
+        {
+            if (Handler == null) return;
+            var kb = PlayerExpansion.DevPreviewEnabled ? Keyboard.current : null;
+            if (kb != null && kb.f6Key.wasPressedThisFrame) ApplyLayout(VisibleCount + 1);
+            if (kb != null && kb.f5Key.wasPressedThisFrame) ApplyLayout(VisibleCount - 1);
+            TickPanels();
+        }
+
+        /// <summary>While the row is scaled down (more than the
         /// authored slot count shown), hide each shown box's non-active state panels based on its live
         /// menuState, so a joined+scaled player's parked panels never drift into view. No-op for the
         /// unscaled default row and outside the local character-select.</summary>
-        internal static void TickPanels()
+        private static void TickPanels()
         {
             if (Handler == null || Boxes.Count == 0 || VisibleCount <= _baseCount) return;
             try
@@ -360,46 +282,5 @@ namespace BoplUnbound
         }
 
         internal static RectTransform RT(CharacterSelectBox b) => b.GetComponent<RectTransform>();
-    }
-
-    // ----------------------------------------------------------------------------------------------
-    // Developer harness, ticked every frame from Plugin.Tick (via the SteamManager.Update hook).
-    //   F5 / F6  : in the local character-select, show one fewer / one more slot (preview the layout)
-    //   F7       : dump slot geometry to the log
-    // DevAutoDump: with no visible screen, auto-open the character-select shortly after boot and log
-    //              the computed 4-8 layout, so the algorithm can be verified headlessly.
-    // ----------------------------------------------------------------------------------------------
-    internal static class PlayerExpansionDev
-    {
-        private static float _bootTimer;
-        private static bool _autoDumpDone;
-
-        internal static void Tick()
-        {
-            if ((PlayerExpansion.DevAutoDump || PlayerExpansion.DevAutoOnline) && !_autoDumpDone)
-            {
-                _bootTimer += Time.unscaledDeltaTime;
-                if (_bootTimer > 4f && SceneManager.GetActiveScene().name == "MainMenu")
-                {
-                    _autoDumpDone = true;
-                    // Online preview takes priority: the lobby is auto-created at SteamManager.Awake, so the
-                    // online scene can be opened directly (solo-host) to preview the networked row layout.
-                    string scene = PlayerExpansion.DevAutoOnline ? "ChSelect_online" : "CharacterSelect";
-                    Plugin.Log.LogInfo($"[Unbound] DevAutoDump: opening {scene} for a headless geometry dump...");
-                    try { SceneManager.LoadScene(scene); }
-                    catch (Exception e) { Plugin.Log.LogError("[Unbound] DevAutoDump LoadScene failed: " + e); }
-                }
-            }
-
-            // Ungated: keep scaled joined players' panels hidden every frame (real >4 local games too).
-            LocalCharSelectLayout.TickPanels();
-
-            if (!PlayerExpansion.DevPreviewEnabled) return;
-            var kb = Keyboard.current;
-            if (kb == null || LocalCharSelectLayout.Handler == null) return;
-            if (kb.f6Key.wasPressedThisFrame) LocalCharSelectLayout.ApplyLayout(LocalCharSelectLayout.VisibleCount + 1);
-            if (kb.f5Key.wasPressedThisFrame) LocalCharSelectLayout.ApplyLayout(LocalCharSelectLayout.VisibleCount - 1);
-            if (kb.f7Key.wasPressedThisFrame) LocalCharSelectLayout.DumpGeometry();
-        }
     }
 }

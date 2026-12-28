@@ -10,18 +10,16 @@ using UnityEngine;
 namespace BoplUnbound
 {
     // ================================================================================================
-    // THE NETCODE EXTENSION (the real 4-player cap).  EXPERIMENTAL - gated behind
-    // [Multiplayer] ExperimentalNetworked8, default OFF.  With the flag off, none of this is patched
-    // and online play is byte-for-byte vanilla.  With it on, EVERY player in the lobby must run this
-    // mod with the flag on, and it needs real multi-machine testing (it changes the wire format).
+    // MORE THAN 4 PLAYERS ONLINE.  EXPERIMENTAL: [Multiplayer] ExperimentalNetworked8, off by default, and
+    // then none of this is installed.  Every player in the lobby needs it on.
     //
     // Bopl's start handshake is a fixed 105-byte StartRequestPacket with p1..p4 fields, and the live
     // per-frame input is aggregated into a fixed-4 InputPacketQuad (p1..p4).  Because this is a Harmony
     // mod we cannot widen those structs, so instead:
     //
-    //   * ROSTER: a mod-owned RosterEx packet (up to 8 players, unique 119-byte wire size with a magic
-    //     header) carries the full roster.  The host sends it alongside/instead of the vanilla 105-byte
-    //     packet; modded clients start from it.  ForceStartGame / InitNetworkClient are re-implemented
+    //   * ROSTER: a mod-owned RosterEx packet (up to 8 players, unique 120-byte wire size with a magic
+    //     header) carries the full roster.  The host sends it right after the vanilla 105-byte packet,
+    //     which modded clients then skip.  ForceStartGame / InitNetworkClient are re-implemented
     //     to build an N-player roster + client list from it.
     //
     //   * LIVE INPUT: Host.ProcessNetworkPackets (which builds the InputPacketQuad) is re-implemented so
@@ -39,12 +37,13 @@ namespace BoplUnbound
     internal sealed class RosterEx
     {
         internal const int MaxPlayers = 8;
-        internal const int WireSize = 119;                               // 4 magic + 11 header + 8*13
-        internal static readonly byte[] Magic = { 0x42, 0x55, 0x38, 0x21 }; // "BU8!"
+        internal const int WireSize = 120;                               // 4 magic + 12 header + 8*13
+        internal static readonly byte[] Magic = { 0x42, 0x55, 0x38, 0x22 };
 
         internal ushort seqNum;
         internal uint seed;
-        internal byte nrOfPlayers;
+        internal byte nrOfPlayers;   // player numbers given out when the game began; they never move
+        internal byte connected;     // players still there
         internal byte nrOfAbilities;
         internal byte currentLevel;
         internal byte frameBufferSize;
@@ -66,7 +65,7 @@ namespace BoplUnbound
             Array.Copy(Magic, 0, d, o, 4); o += 4;
             PutU16(d, ref o, seqNum);
             PutU32(d, ref o, seed);
-            d[o++] = nrOfPlayers; d[o++] = nrOfAbilities; d[o++] = currentLevel; d[o++] = frameBufferSize; d[o++] = isDemoMask;
+            d[o++] = nrOfPlayers; d[o++] = connected; d[o++] = nrOfAbilities; d[o++] = currentLevel; d[o++] = frameBufferSize; d[o++] = isDemoMask;
             for (int i = 0; i < MaxPlayers; i++)
             {
                 PutU64(d, ref o, id[i]);
@@ -85,7 +84,7 @@ namespace BoplUnbound
             int o = 4;
             x.seqNum = GetU16(data, ref o);
             x.seed = GetU32(data, ref o);
-            x.nrOfPlayers = data[o++]; x.nrOfAbilities = data[o++]; x.currentLevel = data[o++];
+            x.nrOfPlayers = Math.Min(data[o++], (byte)MaxPlayers); x.connected = data[o++]; x.nrOfAbilities = data[o++]; x.currentLevel = data[o++];
             x.frameBufferSize = data[o++]; x.isDemoMask = data[o++];
             for (int i = 0; i < MaxPlayers; i++)
             {
@@ -117,68 +116,55 @@ namespace BoplUnbound
         private static readonly Queue<InputPacket[]> _extra = new Queue<InputPacket[]>();
 
         // ---- reflection into private game state --------------------------------------------------
-        private static readonly FieldInfo F_clients = AccessTools.Field(typeof(Host), "clients");
-        private static readonly FieldInfo F_inputHistory = AccessTools.Field(typeof(Host), "inputHistory");
-        private static readonly FieldInfo F_localPlayerId = AccessTools.Field(typeof(Host), "localPlayerId");
-        private static readonly FieldInfo F_allClientsSynced = AccessTools.Field(typeof(Host), "allClientsSynced");
-        private static readonly FieldInfo F_InputBuffer = AccessTools.Field(typeof(Host), "InputBuffer");
-        private static readonly FieldInfo F_UpdatesPlaced = AccessTools.Field(typeof(Host), "UpdatesPlacedInDelayBuffer");
-        private static readonly FieldInfo F_sentPacketHistory = AccessTools.Field(typeof(Host), "sentPacketHistory");
-        private static readonly FieldInfo F_delayBufferSize = AccessTools.Field(typeof(Host), "delayBufferSize"); // static
+        private static AccessTools.FieldRef<Host, List<Client>> _clients;
+        private static AccessTools.FieldRef<Host, TimedInputPacket[]> _inputHistory;
+        private static AccessTools.FieldRef<Host, int> _localPlayerId;
+        private static AccessTools.FieldRef<Host, bool> _allClientsSynced;
+        private static AccessTools.FieldRef<Host, Queue<InputPacketQuad>> _inputBuffer;
+        private static AccessTools.FieldRef<Host, int> _updatesPlaced;
+        private static AccessTools.FieldRef<Host, Queue<InputPacket>> _sentPacketHistory;
         private static readonly MethodInfo M_InitPlayer = AccessTools.Method(typeof(CharacterSelectHandler_online), "InitPlayer");
+        private static readonly MethodInfo M_ChangeAbilities = AccessTools.Method(typeof(SteamManager), "ChangePlayerAbilites");
         private static readonly FieldInfo F_selfRef = AccessTools.Field(typeof(CharacterSelectHandler_online), "selfRef");
         private static readonly FieldInfo F_networkClient = AccessTools.Field(typeof(SteamManager), "networkClient");
         private static readonly FieldInfo F_networkClientHandle = AccessTools.Field(typeof(SteamManager), "networkClientHandle"); // static
         private static readonly FieldInfo F_startFrameBuffer = AccessTools.Field(typeof(SteamManager), "startFrameBuffer");
         private static readonly FieldInfo F_checkForDesyncs = AccessTools.Field(typeof(SteamManager), "checkForDesyncs");
 
-        internal static void Install(Harmony harmony, bool enabled)
+        internal static void Install(Harmony harmony)
         {
-            if (!enabled)
+            try
             {
-                Plugin.Log.LogInfo("[Unbound] netcode extension disabled (ExperimentalNetworked8=false); online play is vanilla.");
-                return;
-            }
-            // Sanity-check the reflection wiring; if the game build changed, bail loudly and leave vanilla.
-            foreach (var pair in new (string, object)[] {
-                ("clients", F_clients), ("inputHistory", F_inputHistory), ("localPlayerId", F_localPlayerId),
-                ("allClientsSynced", F_allClientsSynced), ("InputBuffer", F_InputBuffer),
-                ("UpdatesPlacedInDelayBuffer", F_UpdatesPlaced), ("sentPacketHistory", F_sentPacketHistory),
-                ("delayBufferSize", F_delayBufferSize), ("InitPlayer", M_InitPlayer),
-                ("networkClient", F_networkClient), ("networkClientHandle", F_networkClientHandle) })
-            {
-                if (pair.Item2 == null)
+                _clients = AccessTools.FieldRefAccess<Host, List<Client>>("clients");
+                _inputHistory = AccessTools.FieldRefAccess<Host, TimedInputPacket[]>("inputHistory");
+                _localPlayerId = AccessTools.FieldRefAccess<Host, int>("localPlayerId");
+                _allClientsSynced = AccessTools.FieldRefAccess<Host, bool>("allClientsSynced");
+                _inputBuffer = AccessTools.FieldRefAccess<Host, Queue<InputPacketQuad>>("InputBuffer");
+                _updatesPlaced = AccessTools.FieldRefAccess<Host, int>("UpdatesPlacedInDelayBuffer");
+                _sentPacketHistory = AccessTools.FieldRefAccess<Host, Queue<InputPacket>>("sentPacketHistory");
+                foreach (var m in new MemberInfo[] { M_InitPlayer, M_ChangeAbilities, F_selfRef, F_networkClient, F_networkClientHandle, F_startFrameBuffer, F_checkForDesyncs })
+                    if (m == null) throw new MissingMemberException("a member the mode needs");
+                // Half a protocol is worse than none: if one of these can't be installed, take back the others.
+                foreach (var t in new[]
                 {
-                    Plugin.Log.LogError($"[Unbound] netcode: could not resolve '{pair.Item1}' - the game build may have changed. "
-                        + "Aborting the netcode extension to stay safe; online play stays vanilla.");
-                    return;
-                }
+                    typeof(OnlineCharSelect_Start_Patch), typeof(OnlineCharSelect_Update_Patch), typeof(OnlineTeamLoop_Handler_Patch),
+                    typeof(OnlineTeamLoop_Csbox_Patch), typeof(SpawnExpansion), typeof(DrawWinnersExpansion),
+                    typeof(Netcode_HostGame_Patch), typeof(Netcode_HostNextLevel_Patch), typeof(Netcode_OnMessage_Patch),
+                    typeof(Netcode_ForceStartGame_Patch), typeof(Netcode_InitNetworkClient_Patch), typeof(Netcode_ProcessNetworkPackets_Patch),
+                    typeof(Netcode_HostUpdate_Patch), typeof(Netcode_HostInit_Patch), typeof(Netcode_ForceLoadNextLevel_Patch),
+                    typeof(Netcode_LobbyCap_Patch), typeof(Netcode_AckOut_Patch), typeof(Netcode_AckIn_Patch),
+                }) new Harmony(HarmonyId).CreateClassProcessor(t).Patch();
+                Plugin.Log.LogWarning("More than 4 players: ON (experimental). Every player needs it on.");
             }
-
-            var patches = new[]
+            catch (Exception e)
             {
-                typeof(Netcode_LobbyCap_Patch),
-                typeof(Netcode_HostGame_Patch),
-                typeof(Netcode_HostNextLevel_Patch),
-                typeof(Netcode_OnMessage_Patch),
-                typeof(Netcode_ForceStartGame_Patch),
-                typeof(Netcode_InitNetworkClient_Patch),
-                typeof(Netcode_ProcessNetworkPackets_Patch),
-                typeof(Netcode_HostUpdate_Patch),
-                typeof(Netcode_HostInit_Patch),
-                typeof(Netcode_ForceLoadNextLevel_Patch),
-            };
-            int ok = 0;
-            foreach (var t in patches)
-            {
-                try { harmony.CreateClassProcessor(t).Patch(); ok++; }
-                catch (Exception e) { Plugin.Log.LogError($"[Unbound] netcode: failed to apply {t.Name}: {e}"); }
+                Harmony.UnpatchID(HarmonyId);
+                PlayerExpansion.Enabled = false;
+                Plugin.Log.LogError("More than 4 players: not available in this version of the game. " + e);
             }
-            Plugin.Log.LogWarning($"[Unbound] EXPERIMENTAL netcode extension ACTIVE ({ok}/{patches.Length} patches). "
-                + "All players must run this mod with ExperimentalNetworked8=true. Needs multi-machine testing.");
         }
 
-        internal static void ResetGame() { NPlayers = 0; _extra.Clear(); }
+        private const string HarmonyId = Plugin.Guid + ".players";
 
         /// <summary>Clear the parallel input buffer (called when the host (re)initialises, in lockstep with
         /// the game clearing its own InputBuffer) without disturbing the already-set player count.</summary>
@@ -197,6 +183,7 @@ namespace BoplUnbound
                 seqNum = sp.seqNum,
                 seed = sp.seed,
                 nrOfPlayers = (byte)Mathf.Min(1 + connected.Count, RosterEx.MaxPlayers),
+                connected = (byte)(1 + connected.Count),
                 nrOfAbilities = sp.nrOfAbilites,
                 currentLevel = sp.currentLevel,
                 frameBufferSize = sp.frameBufferSize,
@@ -236,7 +223,7 @@ namespace BoplUnbound
         internal static void ApplyRosterToStartParameters(RosterEx r)
         {
             var sp = SteamManager.startParameters;
-            sp.seqNum = r.seqNum; sp.seed = r.seed; sp.nrOfPlayers = r.nrOfPlayers;
+            sp.seqNum = r.seqNum; sp.seed = r.seed; sp.nrOfPlayers = r.connected;
             sp.nrOfAbilites = r.nrOfAbilities; sp.currentLevel = r.currentLevel;
             sp.frameBufferSize = r.frameBufferSize; sp.isDemoMask = r.isDemoMask;
             sp.p1_id = r.id[0]; sp.p1_color = r.color[0]; sp.p1_team = r.team[0]; sp.p1_ability1 = r.ab1[0]; sp.p1_ability2 = r.ab2[0]; sp.p1_ability3 = r.ab3[0];
@@ -259,9 +246,43 @@ namespace BoplUnbound
                 SteamManager.instance.EncodeCurrentStartParameters_forReplay(
                     ref SteamManager.instance.networkClient.EncodedStartRequest, SteamManager.startParameters);
             }
-            catch { }
+            catch (Exception e) { Plugin.Log.LogDebug("[Unbound] start parameters for the replay: " + e.Message); }
             if (GameSession.inMenus) CharacterSelectHandler_online.ForceStartGame();
             else SteamManager.ForceLoadNextLevel();
+        }
+
+        /// <summary>Host, between two rounds: the seed, level and abilities the game just chose for players 1 to 4,
+        /// and the abilities players 5 to 8 have picked meanwhile.</summary>
+        internal static void RefreshRoster(RosterEx r, Player host, NamedSpriteList icons)
+        {
+            var sp = SteamManager.startParameters;
+            r.seqNum = sp.seqNum; r.seed = sp.seed; r.currentLevel = sp.currentLevel; r.frameBufferSize = sp.frameBufferSize;
+            r.connected = sp.nrOfPlayers;
+            void Set(int i, byte a, byte b, byte c) { r.ab1[i] = a; r.ab2[i] = b; r.ab3[i] = c; }
+            Set(0, sp.p1_ability1, sp.p1_ability2, sp.p1_ability3);
+            Set(1, sp.p2_ability1, sp.p2_ability2, sp.p2_ability3);
+            Set(2, sp.p3_ability1, sp.p3_ability2, sp.p3_ability3);
+            Set(3, sp.p4_ability1, sp.p4_ability2, sp.p4_ability3);
+            byte Mine(int k, byte old) => host.Abilities.Count > k ? (byte)icons.IndexOf(host.Abilities[k].name) : old;
+            for (int i = 4; i < r.nrOfPlayers; i++)
+            {
+                if (host.Id == i + 1) { Set(i, Mine(0, r.ab1[i]), Mine(1, r.ab2[i]), Mine(2, r.ab3[i])); continue; }
+                foreach (var c in SteamManager.instance.connectedPlayers)
+                    if (c.id == r.id[i]) Set(i, c.lobby_ability1, c.lobby_ability2, c.lobby_ability3);
+            }
+        }
+
+        /// <summary>What the game does for players 1 to 4 when a level loads. Before it does, because it may load at once.</summary>
+        internal static void ApplyExtraAbilities()
+        {
+            var r = RosterEx.Current;
+            if (r == null || !IsActive) return;
+            foreach (var p in PlayerHandler.Get().PlayerList())
+            {
+                int i = p.Id - 1;
+                if (i < 4 || i >= r.nrOfPlayers) continue;
+                M_ChangeAbilities.Invoke(null, new object[] { p, r.ab1[i], r.ab2[i], r.ab3[i], (int)r.nrOfAbilities, SteamManager.instance.abilityIcons });
+            }
         }
 
         // =========================== N-AWARE START (ForceStartGame) =================================
@@ -312,7 +333,6 @@ namespace BoplUnbound
 
                 CharacterSelectHandler_online.startButtonAvailable = false;
                 PlayerHandler.Get().SetPlayerList(list);
-                NPlayers = list.Count;
                 SteamManager.instance.StartHostedGame();
                 AudioManager.Get()?.Play("startGame");
                 GameSession.Init();
@@ -374,14 +394,13 @@ namespace BoplUnbound
             if (!IsActive) return true; // <=4 players: run vanilla untouched
             try
             {
-                var clients = (List<Client>)F_clients.GetValue(host);
-                var inputHistory = (TimedInputPacket[])F_inputHistory.GetValue(host);
-                int localPlayerId = (int)F_localPlayerId.GetValue(host);
-                bool allClientsSynced = (bool)F_allClientsSynced.GetValue(host);
-                var inputBuffer = (Queue<InputPacketQuad>)F_InputBuffer.GetValue(host);
-                int updatesPlaced = (int)F_UpdatesPlaced.GetValue(host);
-                var sentPacketHistory = (Queue<InputPacket>)F_sentPacketHistory.GetValue(host);
-                int delayBufferSize = (int)F_delayBufferSize.GetValue(null);
+                var clients = _clients(host);
+                var inputHistory = _inputHistory(host);
+                int localPlayerId = _localPlayerId(host);
+                bool allClientsSynced = _allClientsSynced(host);
+                var inputBuffer = _inputBuffer(host);
+                int updatesPlaced = _updatesPlaced(host);
+                var sentPacketHistory = _sentPacketHistory(host);
                 uint inputPacketsSent = host.inputPacketsSent;
                 bool adaptive = host.AdaptiveInputDelayBuffer;
                 int extraSlots = Mathf.Max(0, NPlayers - 4);
@@ -396,8 +415,8 @@ namespace BoplUnbound
                 if (flag && !allClientsSynced)
                 {
                     allClientsSynced = true;
-                    F_allClientsSynced.SetValue(host, true);
-                    for (int k = 0; k < delayBufferSize; k++)
+                    _allClientsSynced(host) = true;
+                    for (int k = 0; k < Host.CurrentDelayBufferSize; k++)
                     {
                         inputBuffer.Enqueue(default(InputPacketQuad));
                         _extra.Enqueue(new InputPacket[extraSlots]);
@@ -425,7 +444,7 @@ namespace BoplUnbound
                     inputBuffer.Enqueue(item);
                     _extra.Enqueue(extra);
                     updatesPlaced++;
-                    F_UpdatesPlaced.SetValue(host, updatesPlaced);
+                    _updatesPlaced(host) = updatesPlaced;
                 }
 
                 try
@@ -442,10 +461,10 @@ namespace BoplUnbound
             }
             catch (Exception e)
             {
-                Plugin.Log.LogError("[Unbound] netcode ProcessNetworkPacketsEx (falling back to vanilla): " + e);
-                NPlayers = 0;      // disengage so we don't fight the vanilla method mid-game
-                _extra.Clear();
-                return true;
+                // The game's own method can't take over: button presses are already taken out of the queues here.
+                Plugin.Log.LogError("[Unbound] netcode ProcessNetworkPacketsEx, ending the round: " + e);
+                GameSessionHandler.EndGameImmediately();
+                return false;
             }
         }
 
@@ -453,13 +472,20 @@ namespace BoplUnbound
         {
             switch (playerId)
             {
-                case 1: item.p1 = ip; break;
+                case 1:
+                    byte delay = item.p1.targetDelayBufferSize;
+                    item.p1 = ip;
+                    if (delay > ip.targetDelayBufferSize) item.p1.targetDelayBufferSize = delay;
+                    break;
                 case 2: item.p2 = ip; break;
                 case 3: item.p3 = ip; break;
                 case 4: item.p4 = ip; break;
                 default:
                     int idx = playerId - 5;
                     if (idx >= 0 && idx < extra.Length) extra[idx] = ip;
+                    // The game reads how much delay each player's connection needs from players 1 to 4 only. Every
+                    // PC does this to the same presses, so they still agree.
+                    if (ip.targetDelayBufferSize > item.p1.targetDelayBufferSize) item.p1.targetDelayBufferSize = ip.targetDelayBufferSize;
                     break;
             }
         }
@@ -526,14 +552,13 @@ namespace BoplUnbound
     [HarmonyPatch(typeof(SteamManager), "HostNextLevel")]
     internal static class Netcode_HostNextLevel_Patch
     {
-        private static void Postfix()
+        private static void Postfix(Player hostPlayer, NamedSpriteList abilityIcons)
         {
             try
             {
                 var r = RosterEx.Current;
-                if (r == null || r.nrOfPlayers <= 4) return;
-                var sp = SteamManager.startParameters; // vanilla HostNextLevel refreshed seed/level.
-                r.seqNum = sp.seqNum; r.seed = sp.seed; r.currentLevel = sp.currentLevel; r.frameBufferSize = sp.frameBufferSize;
+                if (r == null || !NetcodeExpansion.IsActive) return;
+                NetcodeExpansion.RefreshRoster(r, hostPlayer, abilityIcons);
                 NetcodeExpansion.SendRoster(r);
             }
             catch (Exception e) { Plugin.Log.LogError("[Unbound] netcode HostNextLevel postfix: " + e); }
@@ -561,14 +586,13 @@ namespace BoplUnbound
                         return false; // swallow
                     }
                 }
-                // Suppress the host's vanilla 105-byte start packet ONLY for >4-player games (we drive those
-                // from RosterEx); the packet carries nrOfPlayers at offset 6, so a <=4 game is left fully
-                // vanilla even with the flag on.
-                if (size == NetworkTools.startRequestPacketSize
-                    && SteamManager.instance.currentLobby.IsOwnedBy(identity.SteamId)
-                    && System.Runtime.InteropServices.Marshal.ReadByte(data, 6) > 4)
+                // The game's own start packet knows 4 players. It comes right before the roster, so skip it for a
+                // game that starts with more, and for every later round of such a game, however many are left.
+                if (size == NetworkTools.startRequestPacketSize && SteamManager.instance.currentLobby.IsOwnedBy(identity.SteamId))
                 {
-                    return false;
+                    if (!GameSession.inMenus) return !NetcodeExpansion.IsActive;
+                    if (System.Runtime.InteropServices.Marshal.ReadByte(data, 6) > 4) return false;   // number of players
+                    RosterEx.Current = null;
                 }
             }
             catch (Exception e) { Plugin.Log.LogWarning("[Unbound] netcode OnMessage prefix: " + e.Message); }
@@ -615,9 +639,7 @@ namespace BoplUnbound
                     return code;
                 }
             }
-            Plugin.Log.LogWarning("[Unbound] netcode: anchor 'previousInputQuad' not found in Host.Update; "
-                + "players 5-8 will not receive live input. (Game build changed?)");
-            return code;
+            throw new InvalidOperationException("'previousInputQuad' was not found in Host.Update");
         }
     }
 
@@ -632,27 +654,56 @@ namespace BoplUnbound
         }
     }
 
-    // I. Keep players 5..8's abilities across level transitions (parity with the p1..p4 re-apply).
+    // I. "I received this" messages start with the sender's player number, and the game takes 5 and 6 there for
+    //    lobby pings and their answers: from players 5 and 6 they never arrived and the round never began.
+    //    Players above 4 send their number + 64, which the receiver takes off again.
+    [HarmonyPatch]
+    internal static class Netcode_AckOut_Patch
+    {
+        internal const byte Mark = 64;
+
+        private static IEnumerable<MethodBase> TargetMethods()
+        {
+            yield return AccessTools.Method(typeof(Client), "SendAck");
+            yield return AccessTools.Method(typeof(Host), "ReadPacket");
+        }
+
+        private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions, MethodBase original)
+        {
+            var vanilla = AccessTools.Method(typeof(NetworkTools), "EncodeAckForNetwork");
+            int found = 0;
+            foreach (var c in instructions)
+            {
+                if (c.Calls(vanilla)) { c.operand = AccessTools.Method(typeof(Netcode_AckOut_Patch), nameof(Encode)); found++; }
+                yield return c;
+            }
+            if (found != 1) throw new InvalidOperationException(original.Name + " encodes " + found + " acks, not 1");
+        }
+
+        private static void Encode(ref byte[] data, Ack ack)
+        {
+            if (ack.playerId > 4) ack.playerId += Mark;
+            NetworkTools.EncodeAckForNetwork(ref data, ack);
+        }
+    }
+
+    [HarmonyPatch(typeof(Host), "ReadPacket")]
+    internal static class Netcode_AckIn_Patch
+    {
+        private static void Prefix(byte[] bytes, int size)
+        {
+            if (size == 6 && bytes[0] > Netcode_AckOut_Patch.Mark) bytes[0] -= Netcode_AckOut_Patch.Mark;
+        }
+    }
+
+    // J. Players 5..8's abilities at a level change.
     [HarmonyPatch(typeof(SteamManager), "ForceLoadNextLevel")]
     internal static class Netcode_ForceLoadNextLevel_Patch
     {
-        private static void Postfix()
+        private static void Prefix()
         {
-            var r = RosterEx.Current;
-            if (r == null || r.nrOfPlayers <= 4) return;
-            try
-            {
-                var mgr = SteamManager.instance;
-                var changeAbilities = AccessTools.Method(typeof(SteamManager), "ChangePlayerAbilites");
-                var list = PlayerHandler.Get().PlayerList();
-                foreach (var p in list)
-                {
-                    if (p.Id < 5 || p.Id > r.nrOfPlayers) continue;
-                    int i = p.Id - 1;
-                    changeAbilities?.Invoke(null, new object[] { p, r.ab1[i], r.ab2[i], r.ab3[i], (int)r.nrOfAbilities, mgr.abilityIcons });
-                }
-            }
-            catch (Exception e) { Plugin.Log.LogWarning("[Unbound] netcode ForceLoadNextLevel postfix: " + e.Message); }
+            try { NetcodeExpansion.ApplyExtraAbilities(); }
+            catch (Exception e) { Plugin.Log.LogError("[Unbound] netcode ForceLoadNextLevel: " + e); }
         }
     }
 }

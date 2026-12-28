@@ -18,7 +18,7 @@ namespace BoplUnbound
     // than 4 distinct teams (i.e. 5+ players in free-for-all) both index out of bounds and the match
     // crashes at level load - this is the real blocker for >4 independent players.
     //
-    // Fix, entirely in the mod and gated behind the experimental flag:
+    // Fix:
     //   * grow `teamSpawns` with synthesised, on-map positions for the extra teams. Each extra team spawns
     //     next to an authored point using the game's OWN teammateSpawnSpacing offset - a position the game
     //     already uses for 2v2 team-mates, so it is guaranteed to be a valid on-map spot.
@@ -38,7 +38,6 @@ namespace BoplUnbound
 
         private static void Prefix(GameSessionHandler __instance)
         {
-            if (!PlayerExpansion.ExperimentalNetworked) return;
             try
             {
                 // Colours before positions: the shared TeamColors asset is indexed by team id during the
@@ -97,7 +96,7 @@ namespace BoplUnbound
                     break;
                 }
             }
-            if (!done) Plugin.Log.LogWarning("[Unbound] SpawnPlayers int[4] counter not found; >4-team games may crash. (Game build changed?)");
+            if (!done) throw new InvalidOperationException("the int[4] counter of SpawnPlayers was not found (new game version?)");
             return code;
         }
     }
@@ -105,13 +104,12 @@ namespace BoplUnbound
     // The end-of-round "draw" display fills winnersOfDraw[m] (a serialized Image[] of size 4) with one icon
     // per tied winner. A >4-way simultaneous cross-team draw (possible with 5-8 players) overruns it and
     // crashes the winner canvas. Grow the array by cloning its first icon, continuing the row, so all draw
-    // winners show. Cosmetic + rare, but a real crash. Gated behind the experimental flag.
+    // winners show. Cosmetic + rare, but a real crash. 
     [HarmonyPatch(typeof(CharacterStatsList), "OnEnable")]
     internal static class DrawWinnersExpansion
     {
         private static void Prefix(CharacterStatsList __instance)
         {
-            if (!PlayerExpansion.ExperimentalNetworked) return;
             try
             {
                 var arr = __instance.winnersOfDraw;
