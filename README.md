@@ -56,7 +56,7 @@ Bopl Battle (Steam) on Windows (64-bit), version 2.5.1.
 
 ## Install
 
-Close the game first.
+Download from the [latest release](https://github.com/mayerwin/BoplUnbound/releases/latest). Close the game first.
 
 - **Installer (easiest):** run **`BoplUnbound-Installer.exe`**. It finds Bopl Battle (and the free Demo, if you
   have it), asks before doing anything, and installs BepInEx, BoplFix and BoplUnbound. Windows SmartScreen may warn
