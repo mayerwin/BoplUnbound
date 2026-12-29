@@ -2,11 +2,12 @@
 
 | | |
 |---|---|
-| Main menu: the badge above BoplFix's | ![menu](screenshots/menu-badge.png) |
+| The same moment of a match: size x0.4 | ![small](screenshots/size-small.jpg) |
+| x1, as in the game | ![normal](screenshots/size-normal.jpg) |
+| x2.5 | ![large](screenshots/size-large.jpg) |
 | The rules between two rounds | ![rules](screenshots/rules-between-rounds.png) |
-| Eight players in the online lobby | ![8 online](screenshots/lobby-8-players.png) |
-| Local character select, 4 boxes: the game's own layout | ![4](screenshots/lobby-4-default.png) |
-| 6 boxes (`DevLayoutPreview`) | ![6](screenshots/lobby-6-slots.png) |
-| 8 boxes (`DevLayoutPreview`) | ![8](screenshots/lobby-8-slots.png) |
+| Eight players in the online lobby | ![8 in the lobby](screenshots/lobby-8-players.png) |
+| Eight players in a round | ![8 in a round](screenshots/match-8-players.jpg) |
 
-The first three come from the bench (`--shots menu,lobby,results`); the last three date from 0.2.0, before the rules panel.
+Taken with the [bench of BoplFix](https://github.com/mayerwin/BoplFix/tree/main/tests/bench) (`--shots lobby,match,results`):
+several copies of the game playing each other on one PC, with made-up player names.

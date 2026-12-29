@@ -2,7 +2,13 @@
 
 Version 0.3.1, for Bopl Battle 2.5.1.
 
-## What changed in 0.3.0 (0.3.1: the same mod, with an installer that knows mods that are switched off)
+## What changed in 0.3.1
+
+- With 5 or more players, a round broke off as soon as one of the players 5 to 8 used the **Beam**: the game has its
+  charging sound for 4 players only. They now use the sounds of players 1 to 4, and are heard walking and jumping too.
+- The installer knows mods that are switched off (BoplFix 1.3.0 has a screen for that).
+
+## What changed in 0.3.0
 
 0.2.0 was a full copy of an early BoplFix with the player-count work on top. That copy had gone stale (BoplFix had
 moved on, and both patched the same places when installed together), so it is gone: BoplUnbound now holds only what is

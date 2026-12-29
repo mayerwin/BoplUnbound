@@ -152,7 +152,7 @@ namespace BoplUnbound
                     typeof(Netcode_HostGame_Patch), typeof(Netcode_HostNextLevel_Patch), typeof(Netcode_OnMessage_Patch),
                     typeof(Netcode_ForceStartGame_Patch), typeof(Netcode_InitNetworkClient_Patch), typeof(Netcode_ProcessNetworkPackets_Patch),
                     typeof(Netcode_HostUpdate_Patch), typeof(Netcode_HostInit_Patch), typeof(Netcode_ForceLoadNextLevel_Patch),
-                    typeof(Netcode_LobbyCap_Patch), typeof(Netcode_AckOut_Patch), typeof(Netcode_AckIn_Patch),
+                    typeof(Netcode_LobbyCap_Patch), typeof(Netcode_AckOut_Patch), typeof(Netcode_AckIn_Patch), typeof(Sounds_Patch),
                 }) new Harmony(HarmonyId).CreateClassProcessor(t).Patch();
                 Plugin.Log.LogWarning("More than 4 players: ON (experimental). Every player needs it on.");
             }
@@ -693,6 +693,28 @@ namespace BoplUnbound
         private static void Prefix(byte[] bytes, int size)
         {
             if (size == 6 && bytes[0] > Netcode_AckOut_Patch.Mark) bytes[0] -= Netcode_AckOut_Patch.Mark;
+        }
+    }
+
+    // K. Some sounds exist once per player, for 4 players ("beamCharge3"). A missing one is silence, except the Beam's:
+    //    there the game goes on with sound number -1 and the round breaks off. Players 5..8 use those of 1..4.
+    [HarmonyPatch]
+    internal static class Sounds_Patch
+    {
+        private static readonly string[] PerPlayer = { "beamCharge", "slimeJump", "slimeLand", "slimeWalk" };
+
+        private static IEnumerable<MethodBase> TargetMethods()
+        {
+            yield return AccessTools.Method(typeof(AudioManager), "PlayInterruptable", new[] { typeof(string) });
+            yield return AccessTools.Method(typeof(AudioManager), "Play", new[] { typeof(string), typeof(float) });
+        }
+
+        private static void Prefix(ref string name)
+        {
+            int last = name.Length - 1;
+            if (last < 1 || name[last] < '5' || name[last] > '8') return;
+            foreach (string s in PerPlayer)
+                if (last == s.Length && name.StartsWith(s, StringComparison.Ordinal)) { name = s + (char)(name[last] - 4); return; }
         }
     }
 

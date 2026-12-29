@@ -5,10 +5,14 @@ rules of the match: how big the slimes are, how fast they run, how strong gravit
 abilities recharge. For everybody in the match, and changeable between two rounds. It can also open online
 games to **up to 8 players** (experimental).
 
-![The rules panel between two rounds](docs/screenshots/rules-between-rounds.png)
+| size x0.4 | x1, as in the game | x2.5 |
+| --- | --- | --- |
+| ![Tiny slimes](docs/screenshots/size-small.jpg) | ![Normal slimes](docs/screenshots/size-normal.jpg) | ![Giant slimes](docs/screenshots/size-large.jpg) |
+
+*The same match at the same moment, with three sizes.*
 
 It works on its own, and goes well with [BoplFix](https://github.com/mayerwin/BoplFix) (direct LAN play, rooms
-with a code, desync correction), which the installer brings along.
+with a code, desync correction, a screen to switch mods on and off), which the installer brings along.
 
 ---
 
@@ -17,6 +21,8 @@ with a code, desync correction), which the installer brings along.
 The **rules** panel sits in the top right corner of the character select screens (local and online) and of the
 screen between two rounds, where people change their abilities. Click **-** and **+**; **reset** puts everything
 back to normal.
+
+![The rules panel between two rounds](docs/screenshots/rules-between-rounds.png)
 
 | Rule | Steps | What it does |
 | --- | --- | --- |
@@ -43,6 +49,8 @@ Good to know:
 Set `ExperimentalNetworked8 = true` in the config of **every** player. The lobby then takes up to 8 players: from
 the 5th on, the player boxes move closer together and shrink to fit.
 
+![Eight slimes in one round](docs/screenshots/match-8-players.jpg)
+
 ![Eight players in the lobby](docs/screenshots/lobby-8-players.png)
 
 Tested with 5 and 8 copies of the game playing each other on one PC, several rounds in a row, all in sync. Not
@@ -65,7 +73,8 @@ Download from the [latest release](https://github.com/mayerwin/BoplUnbound/relea
   Browse local files**), so that `winhttp.dll` and the `BepInEx` folder sit next to `BoplBattle.exe`.
 - **Already have BepInEx 5 x64?** Drop **`BoplUnbound.dll`** into `BepInEx\plugins\`.
 
-A `+ BoplUnbound` line above the version number in the main menu shows that it is there.
+The list of mods in the bottom right corner of the main menu shows that it is there (without BoplFix: a `+ BoplUnbound`
+line above the version number).
 
 ## Uninstall
 
@@ -94,7 +103,7 @@ LobbySpacingCutPercent = 20   # from the 5th player on: this much closer first, 
 DevLayoutPreview = false      # for developers: F6/F5 in the local character select add/remove a box
 
 [Badge]
-ShowBadge = true
+ShowBadge = true              # the line in the main menu, when BoplFix isn't installed
 ```
 
 ---
@@ -130,4 +139,5 @@ to this one (build that first). How to test: [TESTING.md](TESTING.md).
 ## Disclaimer
 
 Unofficial and not affiliated with or endorsed by the developer of Bopl Battle. Provided as-is under the MIT
-License (see [LICENSE](LICENSE)). It only contains original mod code, no game assets.
+License (see [LICENSE](LICENSE)). It only contains original mod code, no game files. The pictures show the game with the
+mod; the player names in them are made up.
