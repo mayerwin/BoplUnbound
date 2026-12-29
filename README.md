@@ -61,7 +61,7 @@ Download from the [latest release](https://github.com/mayerwin/BoplUnbound/relea
 - **Installer (easiest):** run **`BoplUnbound-Installer.exe`**. It finds Bopl Battle (and the free Demo, if you
   have it), asks before doing anything, and installs BepInEx, BoplFix and BoplUnbound. Windows SmartScreen may warn
   because it isn't signed: **More info -> Run anyway**.
-- **Zip:** extract **`BoplUnbound-v0.3.0.zip`** into the game folder (Steam: right-click **Bopl Battle -> Manage ->
+- **Zip:** extract **`BoplUnbound-v0.3.1.zip`** into the game folder (Steam: right-click **Bopl Battle -> Manage ->
   Browse local files**), so that `winhttp.dll` and the `BepInEx` folder sit next to `BoplBattle.exe`.
 - **Already have BepInEx 5 x64?** Drop **`BoplUnbound.dll`** into `BepInEx\plugins\`.
 

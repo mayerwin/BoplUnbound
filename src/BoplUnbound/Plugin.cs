@@ -17,7 +17,7 @@ namespace BoplUnbound
     {
         public const string Guid = "com.boplunbound";
         public const string Name = "Bopl Unbound";
-        public const string Version = "0.3.0";
+        public const string Version = "0.3.1";
 
         internal static ManualLogSource Log;
         internal static ConfigEntry<bool> ShowBadge, ShowPanel;

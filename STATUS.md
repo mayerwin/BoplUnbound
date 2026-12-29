@@ -1,8 +1,8 @@
 # Status
 
-Version 0.3.0, for Bopl Battle 2.5.1.
+Version 0.3.1, for Bopl Battle 2.5.1.
 
-## What changed in 0.3.0
+## What changed in 0.3.1
 
 0.2.0 was a full copy of an early BoplFix with the player-count work on top. That copy had gone stale (BoplFix had
 moved on, and both patched the same places when installed together), so it is gone: BoplUnbound now holds only what is
@@ -31,7 +31,7 @@ This mode, installed only when `ExperimentalNetworked8` is on:
 
 If one part can't be installed, none is. A game with 4 players or fewer runs the game's own code.
 
-**Fixed in 0.3.0:** the round never began with 5 or more players. The game uses the first byte of its "received" messages
+**Fixed in 0.3.1:** the round never began with 5 or more players. The game uses the first byte of its "received" messages
 both for the player's number and to mark lobby pings (5) and their answers (6), so those of players 5 and 6 were lost.
 Also: abilities changed between rounds by players 5 to 8 now count, their delay is taken into account, and later rounds
 no longer start twice.
