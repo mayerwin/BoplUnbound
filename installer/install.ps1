@@ -112,17 +112,18 @@ function Game-Name($path) {
 
 function Install-Mod($game, $zip) { Expand-Archive -Path $zip -DestinationPath $game -Force }
 
-# True if the game has any BepInEx plugin DLL other than BoplUnbound.dll. Checked RECURSIVELY, so mods
+# True if the game has any BepInEx plugin DLL other than BoplUnbound.dll, also one that is
+# switched off (X.dll.disabled, see BoplFix's mods screen). Checked RECURSIVELY, so mods
 # installed in their own subfolder under plugins\ are detected and never wiped by accident.
 function Has-OtherMods($game) {
     $plugins = Join-Path $game 'BepInEx\plugins'
     if (-not (Test-Path $plugins)) { return $false }
-    $dlls = @(Get-ChildItem $plugins -Recurse -Filter '*.dll' -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne 'BoplUnbound.dll' })
+    $dlls = @(Get-ChildItem $plugins -Recurse -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '\.dll(\.disabled)?$' -and $_.Name -notmatch '^BoplUnbound\.dll' })
     return ($dlls.Count -gt 0)
 }
 
 function Remove-BoplUnboundFiles($game) {
-    Remove-Item (Join-Path $game 'BepInEx\plugins\BoplUnbound.dll') -Force -ErrorAction SilentlyContinue
+    foreach ($f in 'BoplUnbound.dll', 'BoplUnbound.dll.disabled') { Remove-Item (Join-Path $game "BepInEx\plugins\$f") -Force -ErrorAction SilentlyContinue }
     Remove-Item (Join-Path $game 'BepInEx\config\com.boplunbound.cfg') -Force -ErrorAction SilentlyContinue
 }
 
@@ -159,7 +160,7 @@ if (-not $games) {
 }
 
 $list = ($games | ForEach-Object { "  - " + (Game-Name $_) + "   ($_)" }) -join "`n"
-$anyInstalled = @($games | Where-Object { Test-Path (Join-Path $_ 'BepInEx\plugins\BoplUnbound.dll') }).Count -gt 0
+$anyInstalled = @($games | Where-Object { Test-Path (Join-Path $_ 'BepInEx\plugins\BoplUnbound.dll*') }).Count -gt 0
 $doUninstall = [bool]$Uninstall
 
 # Decide the action (skipped when already chosen via elevation relaunch or silent mode).
